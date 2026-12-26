@@ -3,6 +3,7 @@ import type { LooksState } from './models';
 /** Which way a screen looks into the 360 picture. Yaw: positive looks right. Pitch: positive looks up. */
 export type Aim = { yaw: number; pitch: number };
 
+const WIDEST = 120;
 const STEEPEST = Math.PI / 2 - 0.01;
 const clamp = (value: number, low: number, high: number) => Math.min(high, Math.max(low, value));
 export const clampPitch = (pitch: number) => clamp(pitch, -STEEPEST, STEEPEST);
@@ -25,16 +26,44 @@ export class LookAround {
   }
 
   /** [spread] is how much further apart the fingers are than a moment ago (above 1 zooms in). */
-  pinch(spread: number) { if (spread > 0) this.fov = clamp(this.fov / spread, 30, 120); }
+  pinch(spread: number) { if (spread > 0) this.fov = clamp(this.fov / spread, 30, WIDEST); }
 
-  /** Glides towards where someone else has turned the view, the short way round. */
-  glide(to: Aim) {
+  private drawnAt = 0;
+  /** How far the pan under way has come, and how far the view has drawn back for it (0 to 1). */
+  private travelled = 0;
+  private back = 0;
+  /** What is drawn, which can reach a little further than this screen's own zoom while it follows a long pan. */
+  get drawnTanV() { return Math.tan((Math.min(WIDEST, this.fov * (1 + PAN.wider * this.back)) * Math.PI) / 360); }
+
+  /**
+   * Before each drawing: glides to where someone else has turned the view, the short way round, or
+   * (null) stays. The direction arrives in steps, a fraction of a second apart. Each is spread
+   * evenly over the time until the next is due, so a pan is one steady movement and not a run of
+   * lunges. A long pan is watched from a little further back. (The same as in viewer/index.html.)
+   */
+  follow(to: Heard | null, now: number) {
+    const frame = clamp(now - (this.drawnAt || now), 0.001, 0.1);
+    this.drawnAt = now;
+    if (!to || now - to.changedAt > PAN.over) this.travelled = 0;
+    const wanted = to ? clamp((this.travelled - PAN.from) / PAN.fully, 0, 1) : 0;
+    this.back += (wanted - this.back) * (1 - Math.exp(-frame / PAN.ease));
+    if (!to) return;
     const whole = 2 * Math.PI;
     const turn = ((((to.yaw - this.yaw + Math.PI) % whole) + whole) % whole) - Math.PI;
-    this.yaw += Math.abs(turn) < 0.0005 ? turn : turn * 0.2;
-    this.pitch += (to.pitch - this.pitch) * 0.2;
+    const rise = to.pitch - this.pitch;
+    const left = to.arriveAt - now;
+    const part = left <= frame ? 1 : frame / left;
+    this.yaw += turn * part;
+    this.pitch += rise * part;
+    this.travelled += Math.hypot(turn, rise) * part;
   }
 }
+
+/** The room's direction, when it last changed, and when a screen that follows it is to have got there. */
+export type Heard = Aim & { changedAt: number; arriveAt: number };
+/** In radians and seconds: a pan is watched from further back once it has come [from] far, wholly after [fully] more; it is over after [over] without a new direction. */
+const PAN = { from: 0.2, fully: 0.3, wider: 0.4, ease: 0.35, over: 0.6 };
+const GLIDE = { least: 0.12, most: 0.5 };
 
 /**
  * Looking around by moving the phone. The phone-specific part (modules/pano-view) reports where the
@@ -69,7 +98,7 @@ export class MotionAim {
 }
 
 /** What to tell the server beyond "still watching". */
-export type LookPost = Partial<Aim> & { claim?: true; release?: true };
+export type LookPost = Partial<Aim> & { claim?: true; release?: true; /** Only from the phone with the 360 camera: nobody else can turn the view. */ lock?: boolean };
 
 /**
  * The room's shared view as this device knows it. Everyone looks the same way, and one person at a
@@ -81,7 +110,7 @@ export class SharedLook {
   version = 0;
   holder: LooksState['holder'] = null;
   /** The room's direction, as last heard; null until the server has said. */
-  aim: Aim | null = null;
+  aim: Heard | null = null;
   /** A swipe here has yet to be sent. */
   turnedByMe = false;
 
@@ -106,7 +135,11 @@ export class SharedLook {
     const was = this.holder;
     this.version = state.version;
     this.holder = state.holder ?? null;
-    this.aim = { yaw: state.yaw, pitch: state.pitch };
+    if (this.aim?.yaw !== state.yaw || this.aim.pitch !== state.pitch) {
+      // The next step is likely to take about as long to come as this one did.
+      const gap = clamp((now - (this.aim?.changedAt ?? -Infinity)) * 1.15, GLIDE.least, GLIDE.most);
+      this.aim = { yaw: state.yaw, pitch: state.pitch, changedAt: now, arriveAt: now + gap };
+    }
     if (!this.someoneElseSteers || !this.holder) return {};
     const { name, locked = false, id } = this.holder;
     if (motion && (locked || now > this.claimingUntil)) {
@@ -141,7 +174,7 @@ export class SharedLook {
   /** Marks a post as on its way. Taking or giving back the controls waits for one already in flight. */
   begin(post: LookPost, now: number): LookPost | null {
     if (this.posting) {
-      if (post.claim || post.release) this.waiting = post;
+      if (post.claim || post.release || post.lock !== undefined) this.waiting = post;
       return null;
     }
     this.posting = true;

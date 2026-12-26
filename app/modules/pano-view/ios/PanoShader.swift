@@ -68,6 +68,30 @@ enum PanoShader {
         }
         return float4(saturate(seen), 1.0);
     }
+
+    // The sharp picture itself, on a phone that sends one (SharpCut): u[0] u[1] its size, u[2] the strip
+    // along its top, u[3] yaw, u[4] pitch, u[5] u[6] how far it reaches, u[7] u[8] the strip's 32 blocks,
+    // u[9] u[10] how the 360 picture is stored.
+    fragment float4 cut(Corner in [[stage_in]], constant float *u [[buffer(0)]],
+                        texture2d<float> aroundY [[texture(0)]], texture2d<float> aroundU [[texture(1)]], texture2d<float> aroundV [[texture(2)]],
+                        sampler wrapped [[sampler(0)]]) {
+        const float pi = 3.141592653589793;
+        float2 from = in.position.xy; // counted from the top left
+        if (from.y < u[2]) {
+            uint n = min(31u, uint(from.x / u[0] * 32.0));
+            uint blocks = n < 16u ? uint(u[7]) : uint(u[8]);
+            return float4(float3(float((blocks >> (15u - n % 16u)) & 1u)), 1.0);
+        }
+        float2 ndc = float2(from.x / u[0], 1.0 - (from.y - u[2]) / (u[1] - u[2])) * 2.0 - 1.0;
+        float3 d = normalize(float3(ndc * float2(u[5], u[6]), -1.0));
+        float cp = cos(u[4]), sp = sin(u[4]);
+        d = float3(d.x, d.y * cp - d.z * sp, d.y * sp + d.z * cp);
+        float cy = cos(u[3]), sy = sin(u[3]);
+        d = float3(d.x * cy - d.z * sy, d.y, d.x * sy + d.z * cy);
+        float2 at = float2(atan2(d.x, -d.z) / (2.0 * pi) + 0.5, 0.5 - asin(clamp(d.y, -1.0, 1.0)) / pi);
+        float2 c = u[9] > 0.5 ? float2(aroundU.sample(wrapped, at).r, aroundV.sample(wrapped, at).r) : aroundU.sample(wrapped, at).rg;
+        return float4(saturate(colour(aroundY.sample(wrapped, at).r, c, u[10] > 0.5)), 1.0);
+    }
     """
 }
 

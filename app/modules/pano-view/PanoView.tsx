@@ -1,9 +1,13 @@
-import { NativeModule, requireNativeModule, requireNativeView } from 'expo';
+import { NativeModule, requireNativeModule, requireNativeView, requireOptionalNativeModule } from 'expo';
 import type { ComponentType, Ref } from 'react';
 import type { ViewProps } from 'react-native';
+import type { MediaStreamTrack } from 'react-native-webrtc';
 
 import type { SameWifi } from '../../src/call/direct';
 import type { Phone, TrackRef } from '../../src/call/call';
+import type { Camera360, SharpCut } from '../../src/call/sender360';
+import { planSharp } from '../../src/core/sharp';
+import { webrtc } from '../../src/call/webrtc';
 import type { Person } from '../../src/core/movement';
 
 /** What the view last did, once a second. */
@@ -45,6 +49,10 @@ declare class PanoModule extends NativeModule<{ onMotion(back: Back): void; onOp
   ring(room: string, title: string, text: string): void;
   stopRinging(): void;
   overLockScreen(on: boolean): void;
+  startSharp(of: string): Promise<OwnTrack>;
+  /** An empty list: nobody is watching, so nothing is drawn. */
+  lookSharp(plan: number[]): void;
+  stopSharp(): void;
   opened(): Opened | null;
 }
 /** The app was opened by a room's ringing notice; answer: by its "Answer". */
@@ -56,7 +64,52 @@ export type SoundRoute = { id: string; name: string; on: boolean };
 export type PhoneEnd = { at: number; kind: string; what: string; trace: string };
 const native = requireNativeModule<PanoModule>('PanoView');
 
+/** A picture made on this phone, as react-native-webrtc describes one of its own. */
+type OwnTrack = { streamId: string; track: ConstructorParameters<typeof webrtc.MediaStreamTrack>[0] };
+const own = ({ streamId, track }: OwnTrack): MediaStreamTrack => new webrtc.MediaStream({ streamId, streamReactTag: streamId, tracks: [track] }).getVideoTracks()[0];
+
+/** Lets go of a picture made here once it is no longer sent. */
+const holder = () => {
+  let held: MediaStreamTrack | null = null;
+  return { hold: (track: MediaStreamTrack) => (held = track), drop(after?: Promise<unknown>) {
+    const track = held;
+    held = null;
+    const go = () => { track?.stop(); track?.release(); };
+    if (after) void after.then(go, go); else go();
+  } };
+};
+
+const sharp = holder();
+const sharpCut: SharpCut = {
+  async start(of) { sharp.drop(); return sharp.hold(own(await native.startSharp(of.id))); },
+  look: (at) => native.lookSharp(at ? planSharp(at) : []),
+  stop() { native.stopSharp(); sharp.drop(); },
+};
+
+/** The part that speaks to a 360 camera, where this app has one (see src/call/sender360.ts). */
+declare class CameraModule extends NativeModule<{ onStep(by: { words: string }): void; onOver(by: { why: string }): void }> {
+  /** Null: an iPhone app that was given no such part. */
+  how: string | null;
+  start(width: number, height: number): Promise<OwnTrack>;
+  /** Answers once the camera's software no longer draws. */
+  stop(): Promise<void>;
+}
+const linked = requireOptionalNativeModule<CameraModule>('Camera360');
+const whole = holder();
+let hearing: { remove(): void }[] = [];
+const camera360: Camera360 | null = linked?.how ? {
+  how: linked.how,
+  async start({ width, height }, step, over) {
+    hearing.forEach((one) => one.remove());
+    hearing = [linked.addListener('onStep', ({ words }) => step(words)), linked.addListener('onOver', ({ why }) => over(why))];
+    return whole.hold(own(await linked.start(width, height)));
+  },
+  stop() { hearing.forEach((one) => one.remove()); hearing = []; whole.drop(linked.stop()); },
+} : null;
+
 export const phone: Phone = {
+  camera360,
+  sharpCut,
   startSound: () => native.startSound(),
   stopSound: () => native.stopSound(),
   keepCall: (title) => native.keepCall(title),

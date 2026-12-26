@@ -34,10 +34,12 @@ made here is signed with Expo's public test key, so it is for trying out only.
 
 ## The Insta360 X6
 
-Not in this app yet. On Android it would be a second module beside `modules/pano-view`, made from
-what is in `android/` today: Insta360's SDK draws its picture onto a surface, and `WhipPublisher`
-and `SharpView` take it from there. In this app that surface becomes a `VideoCapturer` inside an
-`AbstractVideoCaptureController`, which `react-native-webrtc` takes through
-`WebRTCModule.createVideoTrack`. That library brings its own WebRTC (org.jitsi:webrtc), in place of
-io.github.webrtc-sdk. Building it needs a login to Insta360's SDK, which stays out of the
-repository. Insta360 offers its iPhone SDK over Wi-Fi and Bluetooth only, not by cable.
+`src/call/sender360.ts` sends the whole 360 picture and the sharp part of it from any camera that its
+`Camera360` describes; `SharpCut` in `modules/pano-view` cuts the sharp part. What speaks to an
+Insta360 X6 itself needs Insta360's own files (and, on Android, the login they give a developer), so it
+is kept out of this public repository:
+
+- **Android, by cable:** a module of its own, `modules/x6-camera`, put in place only for the builds
+  that have those files.
+- **iPhone, over the camera's Wi-Fi:** a framework, `Camera360Part.framework`, put into the finished
+  app when it is signed. `modules/pano-view/ios/Camera360.swift` says what it has to offer.

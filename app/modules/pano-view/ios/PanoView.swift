@@ -95,7 +95,9 @@ final class PanoView: ExpoView, MTKViewDelegate {
   /// react-native-webrtc keeps its connections by number, and each connection its incoming tracks by
   /// id. Both are asked for by name, so that this needs none of its Objective-C headers.
   private func find(_ track: TrackRef) -> RTCVideoTrack? {
-    guard let calls: NSObject = appContext?.nativeModule(named: "WebRTCModule"),
+    guard let calls: NSObject = appContext?.nativeModule(named: "WebRTCModule") else { return nil }
+    if track.link < 0 { return OwnPicture.find(calls, track.id) }
+    guard
           let connections = calls.value(forKey: "peerConnections") as? NSDictionary,
           let connection = connections[NSNumber(value: track.link)] as? NSObject,
           connection.responds(to: NSSelectorFromString("remoteTracks")),

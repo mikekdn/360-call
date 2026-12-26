@@ -3,6 +3,8 @@
 //   node e2e/walk.mjs android|ios <server as the phone sees it> <password> <folder for pictures> [device id]
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, writeFileSync } from 'node:fs';
+import { request } from 'node:http';
+import { json } from 'node:stream/consumers';
 
 const [, , phone, server, password, out, device] = process.argv;
 const android = phone === 'android';
@@ -10,11 +12,19 @@ const APP = 'app.x6call.trial';
 mkdirSync(out, { recursive: true });
 const wait = (ms) => new Promise((done) => setTimeout(done, ms));
 
-async function ask(method, path, body) {
-  const answer = await fetch(`http://127.0.0.1:4723${path}`, { method, headers: { 'Content-Type': 'application/json' }, body: body && JSON.stringify(body), signal: AbortSignal.timeout(path === '/session' ? 600_000 : 45_000) });
-  const { value } = await answer.json();
-  if (!answer.ok) throw new Error(`${method} ${path}: ${value?.message?.split('\n')[0]}`);
-  return value;
+/** (Not with fetch, which gives up after 5 minutes: a slow computer can take longer to start the first session.) */
+function ask(method, path, body) {
+  return new Promise((done, failed) => {
+    const asked = request(`http://127.0.0.1:4723${path}`, { method, headers: { 'Content-Type': 'application/json' }, signal: AbortSignal.timeout(path === '/session' ? 900_000 : 90_000) }, async (answer) => {
+      try {
+        const { value } = await json(answer);
+        if (answer.statusCode >= 400) throw new Error(`${method} ${path}: ${value?.message?.split('\n')[0]}`);
+        done(value);
+      } catch (problem) { failed(problem); }
+    });
+    asked.on('error', failed);
+    asked.end(body && JSON.stringify(body));
+  });
 }
 
 const { sessionId } = await ask('POST', '/session', { capabilities: { alwaysMatch: android ? {
@@ -23,7 +33,10 @@ const { sessionId } = await ask('POST', '/session', { capabilities: { alwaysMatc
   'appium:uiautomator2ServerLaunchTimeout': 90000, 'appium:adbExecTimeout': 90000,
 } : {
   platformName: 'iOS', 'appium:automationName': 'XCUITest', 'appium:bundleId': APP, 'appium:udid': device, 'appium:newCommandTimeout': 300,
-  'appium:autoAcceptAlerts': true, 'appium:waitForIdleTimeout': 0, 'appium:wdaLaunchTimeout': 400000, 'appium:usePrebuiltWDA': false,
+  'appium:autoAcceptAlerts': true, 'appium:waitForIdleTimeout': 0, 'appium:simulatorStartupTimeout': 480000, 'appium:wdaLaunchTimeout': 400000, 'appium:maxTypingFrequency': 15,
+  'appium:isHeadless': true, // (or the simulator is shut down and started again to give it a window)
+  // The tool that presses the buttons, made ready by its makers; without it, it is built first, which takes minutes.
+  ...(process.env.WDA ? { 'appium:usePreinstalledWDA': true, 'appium:prebuiltWDAPath': process.env.WDA } : {}),
 } } });
 const here = `/session/${sessionId}`;
 
@@ -37,7 +50,22 @@ async function find(id, seconds = 20) {
   }
 }
 const tap = async (id) => ask('POST', `${here}/element/${await find(id)}/click`, {});
-const type = async (id, text) => ask('POST', `${here}/element/${await find(id)}/value`, { text });
+/** Types, and looks whether it all arrived: a slow test phone can lose or swap letters. (A password shows as dots only.) */
+const type = async (id, text) => {
+  let now;
+  for (let n = 0; n < 4; n++) {
+    const box = `${here}/element/${await find(id)}`;
+    if (n) await ask('POST', `${box}/clear`, {});
+    await ask('POST', `${box}/value`, { text });
+    for (let look = 0; look < 6; look++) {
+      now = String(await ask('GET', `${box}/attribute/${android ? 'text' : 'value'}`));
+      if (now === text || (now.length === text.length && /^[•●*]+$/.test(now))) return;
+      await wait(300);
+    }
+    console.log(`(typed into "${id}" again: it held ${id === 'password' ? `${now.length} letters` : `"${now}"`})`);
+  }
+  throw new Error(`"${id}" does not take what is typed`);
+};
 /** Brings back the call's buttons, which fade away after a few seconds, and presses one. */
 const press = async (id) => { const at = { x: Math.round(width * 0.5), y: Math.round(height * 0.6) }; await ask('POST', `${here}/actions`, { actions: [{ type: 'pointer', id: 'finger', parameters: { pointerType: 'touch' }, actions: [{ type: 'pointerMove', duration: 0, ...at }, { type: 'pointerDown', button: 0 }, { type: 'pause', duration: 60 }, { type: 'pointerUp', button: 0 }] }] }); await wait(300); await tap(id); };
 const read = async (id) => ask('GET', `${here}/element/${await find(id)}/attribute/${android ? 'text' : 'label'}`);
@@ -66,9 +94,16 @@ async function step(name, work) {
   } catch (problem) {
     results.push(`WRONG ${name}: ${problem.message}`);
     await picture(`wrong-${results.length}`).catch(() => {});
+    console.log(await onScreen().catch((problem) => `(what is on the screen could not be read: ${problem.message})`));
   }
   console.log(results.at(-1));
   writeFileSync(`${out}/results.txt`, `${results.join('\n')}\n`);
+}
+/** The names and words on the screen, for the log of a step that went wrong. */
+async function onScreen() {
+  const source = await ask('GET', `${here}/source`);
+  const words = [...source.matchAll(android ? /resource-id="([^"]*)"|text="([^"]+)"/g : /name="([^"]+)"|value="([^"]+)"/g)].map(([, id, text]) => (id ? `[${id}]` : text)).filter(Boolean);
+  return `(on the screen: ${words.filter((one, n) => one !== words[n - 1]).join(' ').slice(0, 1500)})`;
 }
 /** Holds what is on the screen against the view worked out on the computer. */
 async function checkView(name) {
@@ -92,6 +127,7 @@ await step('join a room by its name and password', async () => {
   await tap('choice0');
   await find('call');
 });
+if (results[0].startsWith('WRONG')) process.exit(1); // (nothing after it can go right)
 await step('chat both ways', async () => {
   await type('message', 'Hello from the phone');
   await tap('send');
@@ -158,6 +194,12 @@ await step('the chat during the call', async () => {
 });
 await step('share the camera', async () => {
   await press('camera');
+  if (!android) { // Apple's simulator has no camera, so there is only this phone's own tile and a call that goes on.
+    await wait(5000);
+    if (!(await ask('GET', `${here}/source`)).includes('Your camera')) throw new Error('no tile for this phone');
+    await picture('7-camera');
+    return `${await until('where', /sending: connected/)}; no picture, as the simulator has no camera`;
+  }
   let lanes = '';
   for (let n = 0; n < 40 && !/H264|VP8|VP9|H265|AV1/.test(lanes); n++) {
     await wait(1000);
@@ -171,6 +213,34 @@ await step('share the camera', async () => {
   // What the others would see: a picture taken out of what the server gets.
   execFileSync('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y', '-rtsp_transport', 'tcp', '-i', 'rtsp://127.0.0.1:8654/x6-p2', '-frames:v', '1', `${out}/8-what-others-see.png`], { timeout: 30_000 });
   return `${said}; the server gets ${lanes}`;
+});
+const lanesOf = async (path) => {
+  const { items } = await (await fetch('http://127.0.0.1:9997/v3/paths/list')).json();
+  const one = items.find(({ name }) => name === path);
+  return JSON.stringify(one?.tracks ?? []);
+};
+// The test phone's own camera stands in for a 360 camera. (Apple's simulator has none.)
+if (android) await step('send from a 360 camera, with its sharp part', async () => {
+  await press('camera'); // (off again)
+  try { execFileSync('pkill', ['-f', '8654/x6(-v1)?$']); } catch { /* the drawn 360 camera had stopped */ }
+  await until('where', /360 camera: nobody/, 60);
+  await press('callMenu');
+  await tap('choice2');
+  await wait(500);
+  await tap('choice0');
+  await until('where', /360 camera: connected/, 60);
+  let lanes = '';
+  for (let n = 0; n < 90 && !/H264|VP8/.test(lanes); n++) { // (someone has to watch, or no sharp part is sent)
+    await fetch('http://127.0.0.1:8080/chat/x6?look=computer00', { method: 'POST', headers: { 'X-Call-Key': password, 'Content-Type': 'application/json' }, body: JSON.stringify({ name: 'Computer', tanH: 0.5, tanV: 1, yaw: 0.8, pitch: -0.3, ...(n ? {} : { claim: true }) }) });
+    await wait(1000);
+    lanes = await lanesOf('x6-v1');
+  }
+  await picture('8-sending-360');
+  const whole = await lanesOf('x6');
+  if (!/H264|VP8/.test(lanes) || !/H264|VP8/.test(whole)) throw new Error(`the server gets ${whole}, and of the sharp part ${lanes}`);
+  await wait(3000); // (the first pictures were taken before the view was turned)
+  execFileSync('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y', '-rtsp_transport', 'tcp', '-i', 'rtsp://127.0.0.1:8654/x6-v1', '-frames:v', '1', `${out}/8-sharp.png`], { timeout: 30_000 });
+  return `the server gets ${whole}; ${execFileSync('python3', ['e2e/view.py', 'marker', `${out}/8-sharp.png`, '0.8', '-0.3'], { encoding: 'utf8' }).trim()}`;
 });
 await step('leave the call', async () => {
   await press('hangup');

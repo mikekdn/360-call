@@ -1,5 +1,5 @@
 {
   "platforms": ["apple", "android"],
-  "apple": { "modules": ["PanoViewModule"] },
+  "apple": { "modules": ["PanoViewModule", "Camera360Module"] },
   "android": { "modules": ["app.x6call.pano.PanoViewModule"] }
 }

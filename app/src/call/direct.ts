@@ -3,8 +3,8 @@ import type { MediaStreamTrack } from 'react-native-webrtc';
 import { CallError, type RoomClient } from '../core/client';
 import { log } from '../core/log';
 import { Store } from '../core/store';
-import type { Phone } from './call';
-import { preferH264 } from './link';
+import { refer, type Phone, type TrackRef } from './call';
+import { limit, preferH264 } from './link';
 import { webrtc } from './webrtc';
 
 type Stream = InstanceType<typeof webrtc.MediaStream>;
@@ -25,6 +25,9 @@ export type DirectState = {
   /** They are sending a picture. */
   seen: boolean;
   mine: Stream | null;
+  /** The picture is a whole 360 one, to look around in: theirs, or this phone's own from the camera linked with it. */
+  around: TrackRef | null;
+  sending360: 'off' | 'starting' | 'on';
 };
 
 /** What a hosting phone's QR code says: where it can be reached on this Wi-Fi, and a one-off key. */
@@ -62,9 +65,10 @@ export class DirectCall extends Store<DirectState> {
   private readonly over = new AbortController();
   private tracks: { audio?: MediaStreamTrack; video?: MediaStreamTrack } = {};
   private count = 0;
+  private theirPicture: MediaStreamTrack | null = null;
 
   private constructor(private readonly myName: string, private readonly phone: Phone, anywhere: boolean) {
-    super({ words: 'Getting ready…', code: null, scan: null, connected: false, over: false, talking: false, camera: false, lines: [], theirs: null, seen: false, mine: null });
+    super({ words: 'Getting ready…', code: null, scan: null, connected: false, over: false, talking: false, camera: false, lines: [], theirs: null, seen: false, mine: null, around: null, sending360: 'off' });
     // The two phones may be anywhere, so each has to learn its own public address. On one Wi-Fi nothing outside is asked.
     this.pc = new webrtc.RTCPeerConnection({ iceServers: anywhere ? [{ urls: 'stun:stun.l.google.com:19302' }] : [] });
     phone.startSound();
@@ -81,6 +85,7 @@ export class DirectCall extends Store<DirectState> {
       if (!track) return;
       this.set({ theirs: new webrtc.MediaStream([...(this.state.theirs?.getTracks() ?? []), track]) });
       if (track.kind !== 'video') return;
+      this.theirPicture = track;
       this.set({ seen: !track.muted });
       track.addEventListener('unmute', () => this.set({ seen: true }));
       track.addEventListener('mute', () => this.set({ seen: false }));
@@ -185,7 +190,37 @@ export class DirectCall extends Store<DirectState> {
   }
 
   toggleTalking() { return this.send('audio', !this.state.talking); }
-  toggleCamera() { return this.send('video', !this.state.camera); }
+  async toggleCamera() { if (this.state.sending360 !== 'off') await this.stop360(''); return this.send('video', !this.state.camera); }
+
+  // The 360 camera linked with this phone, for a baby cam that needs no server and no internet. The
+  // other phone is told, on the chat's channel, that the picture is one to look around in.
+
+  get canSend360() { return this.phone.camera360?.how ?? null; }
+  async start360() {
+    const { camera360 } = this.phone;
+    if (!camera360 || this.state.sending360 !== 'off') return;
+    if (this.state.camera) await this.send('video', false);
+    this.set({ sending360: 'starting', words: 'Looking for the 360 camera…' });
+    try {
+      const picture = await camera360.start({ width: 1920, height: 960 }, (words) => this.set({ words }), (why) => void this.stop360(why));
+      if (this.over.signal.aborted) return camera360.stop();
+      await this.lane('video')?.sender.replaceTrack(picture);
+      await limit(this.pc, 6_000_000, 1, true);
+      this.set({ sending360: 'on', around: refer(picture), words: this.state.connected ? '' : this.state.words });
+      this.tellAround();
+    } catch (problem) {
+      camera360.stop();
+      this.set({ sending360: 'off', words: (problem as Error)?.message || 'The 360 camera could not be used.' });
+    }
+  }
+  async stop360(words = '') {
+    if (this.state.sending360 === 'off') return;
+    this.set({ sending360: 'off', around: null, words });
+    await this.lane('video')?.sender.replaceTrack(null);
+    this.phone.camera360?.stop();
+    this.tellAround();
+  }
+  private tellAround() { if (this.channel?.readyState === 'open') this.channel.send(JSON.stringify({ around: this.state.sending360 === 'on' })); }
 
   private async send(kind: 'audio' | 'video', on: boolean) {
     const name = kind === 'audio' ? 'talking' : 'camera';
@@ -205,9 +240,11 @@ export class DirectCall extends Store<DirectState> {
 
   private use(channel: any) {
     this.channel = channel;
+    channel.addEventListener('open', () => { if (this.state.sending360 === 'on') this.tellAround(); });
     channel.addEventListener('message', ({ data }: { data: unknown }) => {
       try {
-        const { name, text } = JSON.parse(typeof data === 'string' ? data : new TextDecoder().decode(data as ArrayBuffer)) as { name?: string; text?: string };
+        const { name, text, around } = JSON.parse(typeof data === 'string' ? data : new TextDecoder().decode(data as ArrayBuffer)) as { name?: string; text?: string; around?: boolean };
+        if (typeof around === 'boolean' && this.state.sending360 === 'off') this.set({ around: around && this.theirPicture ? refer(this.theirPicture) : null });
         if (typeof text === 'string' && text) this.add({ name: String(name || 'Them').slice(0, 40), text: text.slice(0, 2000), mine: false });
       } catch { /* not a chat line */ }
     });
@@ -227,6 +264,7 @@ export class DirectCall extends Store<DirectState> {
     this.doneWithWifi();
     this.tracks.audio?.stop();
     this.tracks.video?.stop();
+    this.phone.camera360?.stop();
     this.pc.close();
     this.phone.stopSound();
     this.phone.keepCall?.(null);

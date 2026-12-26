@@ -2,12 +2,39 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import { readRoomLink, readServer } from '../src/core/address';
-import { addOlder, follow, load } from '../src/core/chatLog';
+import { addOlder, follow, load, rowsOf, staleNotices } from '../src/core/chatLog';
 import { LookAround, MotionAim, SharedLook } from '../src/core/look';
+import { FitSize } from '../src/core/fit';
+import { planSharp } from '../src/core/sharp';
 import { opens } from '../src/core/childLock';
 import { ACROSS, DOWN, Follower, isBlack, shortTurn, whereItMoves } from '../src/core/movement';
 
 const near = (a: number, b: number, by = 1e-6) => assert.ok(Math.abs(a - b) <= by, `${a} is not ${b}`);
+
+test('the sharp picture says where it was taken from', () => {
+  for (const [yaw, pitch, tanH, tanV] of [[0, 0, 0.4, 0.8], [2.5, -0.7, 1.4, 0.7], [-9, 1.5, 0.3, 0.3], [Math.PI, 0.2, 5, 5]]) {
+    const [width, height, strip, atYaw, atPitch, tanX, tanY, first, second] = planSharp({ yaw, pitch, tanH, tanV });
+    // Read back the way the apps and the web page read it.
+    const lit = [...first.toString(2).padStart(16, '0'), ...second.toString(2).padStart(16, '0')].map(Number);
+    assert.equal(lit.length, 32);
+    const number = (from: number, to: number) => parseInt(lit.slice(from, to).join(''), 2);
+    const even = (from: number, to: number) => 1 - (lit.slice(from, to).reduce((sum, one) => sum + one, 0) % 2);
+    assert.deepEqual([lit[30], lit[31]], [even(0, 12), even(12, 30)]);
+    assert.ok(Math.abs((number(0, 12) / 4096) * 2 * Math.PI - Math.PI - atYaw) < 1e-9 && Math.abs(Math.sin(atYaw - yaw)) < 0.001);
+    assert.ok(Math.abs((number(12, 23) / 2047) * Math.PI - Math.PI / 2 - atPitch) < 1e-9 && Math.abs(atPitch - pitch) < 0.001);
+    assert.ok(Math.abs(Math.tan(((number(23, 30) + 20) * Math.PI) / 360) - tanX) < 1e-9);
+    // It covers the screens, or as much as the strip can say.
+    if (tanH < 3) assert.ok(tanX >= tanH && tanY >= tanV);
+    assert.ok(Math.abs(tanY / tanX - (height - strip) / width) < 1e-9);
+  }
+});
+
+test('the whole 360 picture fits the connection', () => {
+  const fit = new FitSize({ width: 1920, height: 960 });
+  assert.equal(fit.look(null).width, 1920);
+  assert.equal(fit.look(2_000_000).width, 1440);
+  assert.deepEqual([6e6, 6e6, 1e6, 6e6, 6e6, 6e6].map((room) => fit.look(room).width), [1440, 1440, 1440, 1440, 1440, 1920]);
+});
 
 test('server addresses', () => {
   const cases: [string, string | null][] = [
@@ -46,9 +73,42 @@ test('dragging, pinching and gliding', () => {
   view.pinch(0.01);
   assert.equal(view.fov, 120);
   view.yaw = 3;
-  for (let n = 0; n < 200; n++) view.glide({ yaw: -3, pitch: 0.5 });
+  for (let now = 10; now < 11; now += 1 / 60) view.follow({ yaw: -3, pitch: 0.5, changedAt: 10, arriveAt: 10.5 }, now);
   near(view.yaw, 2 * Math.PI - 3); // the short way round
   near(view.pitch, 0.5);
+});
+
+test('following a pan: one steady movement, watched from a little further back', () => {
+  const view = new LookAround();
+  const look = new SharedLook('me');
+  const hear = (yaw: number, now: number) => look.hear({ version: 1, viewers: 2, yaw, pitch: 0, holder: { id: 'other', name: 'Ben' } }, now, false);
+  const steps: number[] = [];
+  let widest = 0;
+  hear(0, 5);
+  for (let frame = 0; frame < 360; frame++) { // 6 seconds; the direction comes five times a second for 3 of them
+    const now = 10 + frame / 60;
+    if (frame % 12 === 0 && frame < 180) hear((frame / 12 + 1) * 0.1, now);
+    const before = view.yaw;
+    view.follow(look.follows(now, false) ? look.aim : null, now);
+    if (frame > 30 && frame < 180) steps.push(view.yaw - before);
+    widest = Math.max(widest, view.drawnTanV);
+  }
+  near(view.yaw, 1.5);
+  assert.ok(Math.max(...steps) < 2 * Math.min(...steps), `lunges: ${Math.min(...steps)} to ${Math.max(...steps)}`);
+  assert.ok(widest > 1.3 * view.tanV, `drew back to ${widest}`);
+  assert.ok(Math.abs(view.drawnTanV - view.tanV) < 0.01); // and close again at the end
+  const short = new LookAround(); // a small turn does not draw back
+  for (let now = 20; now < 21; now += 1 / 60) { short.follow({ yaw: 0.15, pitch: 0, changedAt: 20, arriveAt: 20.2 }, now); assert.equal(short.drawnTanV, short.tanV); }
+});
+
+test('notices in the chat: only the latest of each kind about someone', () => {
+  const say = (id: number, text: string, kind: 'info' | 'chat' = 'info') => ({ id, name: 'x', text, kind });
+  const texts = ['Ben joined the room', 'Ben left the room', 'Ben joined the room', 'Anna joined the room', 'Ben is now called Benny', 'Benny left the room', 'Benny started recording the call',
+    'The room is now locked', 'Benny stopped recording', 'The room is now locked', 'Benny is back in the room'];
+  const messages = [...texts.map((text, n) => say(n + 1, text)), say(20, 'Ben joined the room', 'chat')];
+  assert.deepEqual([...staleNotices(messages)].sort((a, b) => a - b), [1, 2, 3, 6, 7, 8]);
+  const rows = rowsOf({ messages, rev: 0, more: false, loaded: true }, {}, new Set(), () => false);
+  assert.deepEqual(rows.flatMap((row) => (row.is === 'message' ? [row.message.id] : [])), [4, 5, 9, 10, 11, 20]);
 });
 
 test('looking around by moving the phone', () => {

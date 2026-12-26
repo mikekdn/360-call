@@ -40,6 +40,8 @@ Taken from the code on Dec 26, 2026. In the shared app, "yes" was seen working o
 | --- | --- | --- | --- |
 | Text, live, older messages on scrolling up | yes | yes | yes |
 | Someone joined or left the room | yes | yes | yes |
+| Only the latest notice about someone is shown | yes | no | built |
+| How many people have the room open, on its name | yes | no | built |
 | Reply, and jump to what is quoted | yes | yes | built |
 | Six reactions | yes | yes | built |
 | Edit, delete, copy, forward | yes | yes | built |
@@ -61,7 +63,9 @@ Taken from the code on Dec 26, 2026. In the shared app, "yes" was seen working o
 | See and hear up to six others, names on tiles | yes | yes | yes |
 | Mute, camera, flip | yes | yes | yes |
 | Join with voice or with video at once | yes | yes | built |
-| Everyone's sound off | web | yes | built |
+| Everyone's sound off | yes | yes | built |
+| Share the phone's screen into the call | yes | no | next version |
+| Let someone in the call tap and swipe on the shared phone | yes | not possible: Apple allows no app to | next version |
 | Choose speaker, earpiece or headset | yes | yes | built |
 | Tap a tile to make it large | yes | yes | built |
 | Small picture of yourself that can be moved | yes | yes | built |
@@ -82,10 +86,12 @@ Taken from the code on Dec 26, 2026. In the shared app, "yes" was seen working o
 | --- | --- | --- | --- |
 | Drag, pinch, turn by moving the phone | web | yes | yes |
 | One shared view, one person turns it | yes | yes | yes |
+| Someone else's pan glides evenly, seen from a little further back | web | no | built |
+| The camera phone's sharp picture follows its own turns at once | yes | no sending yet | built |
 | Sharp picture over the small one | web | yes | yes |
 | Recenter | web | yes | built |
 | Viewpoints (saved directions) | yes, camera phone | yes | built |
-| Lock the view | yes, camera phone | shows it | shows it |
+| Lock the view | yes, camera phone | shows it | shows it. As the camera phone: built |
 | Follow movement, with a smooth pan | yes, camera phone | no | built |
 | Stay with people, not with a television or a fan | yes, camera phone | no | built |
 
@@ -93,10 +99,12 @@ Taken from the code on Dec 26, 2026. In the shared app, "yes" was seen working o
 
 | Feature | Android | iPhone | Shared |
 | --- | --- | --- | --- |
-| By cable | yes | no: Insta360 offers only Wi-Fi and Bluetooth for iPhones | no |
-| Over the camera's Wi-Fi | no | no | no |
-| Sharp view cut where people look, size fits the connection | yes | no | no |
-| Baby cam by QR, without a server | yes | no | no |
+| By cable | yes | no: Insta360 offers only Wi-Fi and Bluetooth for iPhones | Android: written, see below |
+| Over the camera's Wi-Fi | no | no | iPhone: written, see below |
+| Sharp view cut where people look, size fits the connection | yes | no | built |
+| Baby cam by QR, without a server | yes | no | built: both phones need the shared app |
+
+The shared app sends from any 360 camera that `Camera360` in `app/src/call/sender360.ts` describes. The part that speaks to the X6 itself needs Insta360's own files, so it is not in this repository: a build that has it shows "Send from the 360 camera" in the room's menu, and one without it does not. It has not been built or tried with a camera yet.
 
 ## Phone to phone, alerts, settings
 
@@ -115,4 +123,4 @@ Taken from the code on Dec 26, 2026. In the shared app, "yes" was seen working o
 
 ## On the web page only
 
-Share the screen, control a shared screen, record a call.
+Share a computer's screen, control a phone's shared screen, record a call.

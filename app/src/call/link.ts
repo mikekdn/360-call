@@ -6,6 +6,18 @@ import { Meter } from './meter';
 import { webrtc } from './webrtc';
 
 export type LinkState = 'connecting' | 'connected' | 'interrupted' | 'over';
+/** Limits the picture going out: bits a second, and how many times smaller it is sent. [whole]: rather fewer pictures than smaller ones. */
+export async function limit(pc: InstanceType<typeof webrtc.RTCPeerConnection>, bits: number, smaller: number, whole: boolean) {
+  try {
+    const sender = pc.getSenders().find((one) => one.track?.kind === 'video');
+    if (!sender) return false;
+    const now = sender.getParameters();
+    now.encodings.forEach((one) => { one.maxBitrate = bits; one.scaleResolutionDownBy = Math.max(1, smaller); });
+    if (whole) now.degradationPreference = 'maintain-resolution';
+    await sender.setParameters(now);
+    return true;
+  } catch (problem) { log.note('link', `the picture going out could not be limited: ${(problem as Error)?.message}`); return false; }
+}
 /** What the log calls a stream: never the room's name. */
 const called = (stream: string) => { const end = /-(p|v)(\d)$/.exec(stream); return !end ? '360' : end[1] === 'v' ? 'sharp' : `place ${end[2]}`; };
 type Kind = 'audio' | 'video';
@@ -72,6 +84,19 @@ class Link {
       return now;
     } catch { return null; }
   }
+
+  /** What the connection can carry just now, in bits a second, as WebRTC works it out; null while it does not know. */
+  async room(): Promise<number | null> {
+    try {
+      let most: number | null = null;
+      ((await this.pc.getStats()) as Map<string, Record<string, any>>).forEach((one) => {
+        if (one.type === 'candidate-pair' && one.availableOutgoingBitrate) most = Math.max(most ?? 0, one.availableOutgoingBitrate);
+      });
+      return most;
+    } catch { return null; }
+  }
+
+  limit(bits: number, smaller: number, whole: boolean) { return limit(this.pc, bits, smaller, whole); }
 
   async close(client: RoomClient) {
     this.onState = () => {};

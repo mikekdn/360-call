@@ -8,6 +8,7 @@ moq: no
 api: yes
 apiAddress: 127.0.0.1:9997
 webrtcAddress: :8889
+webrtcTrackGatherTimeout: 15s # (a slow test phone takes a while to pack its first picture)
 webrtcLocalUDPAddress: :8189
 webrtcAdditionalHosts: [10.0.2.2] # what an Android emulator calls this computer
 paths:

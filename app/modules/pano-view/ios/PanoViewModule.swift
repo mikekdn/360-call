@@ -17,6 +17,8 @@ struct TrackRef: Record, Equatable {
 public final class PanoViewModule: Module {
   private let motion = CMMotionManager()
 
+  private var sharp: SharpCut?
+  private func stopSharp() { sharp?.stop(); sharp = nil }
   private var host: SameWifiHost?
   private let guest = SameWifiGuest()
 
@@ -48,6 +50,15 @@ public final class PanoViewModule: Module {
       self.guest.close()
     }
     AsyncFunction("snapshot") { (path: String) -> Bool in MainActor.assumeIsolated { Self.snapshot(path) } }.runOnQueue(.main)
+    AsyncFunction("startSharp") { (of: String) throws -> [String: Any] in
+      self.stopSharp()
+      let calls: NSObject? = self.appContext?.nativeModule(named: "WebRTCModule")
+      guard let whole = OwnPicture.find(calls, of), let cut = SharpCut(of: whole, calls) else { throw Exception(name: "NoPicture", description: "The sharp picture could not be made.") }
+      self.sharp = cut
+      return cut.picture.described
+    }
+    Function("lookSharp") { (plan: [Double]) in self.sharp?.plan = plan.map(Float.init) }
+    Function("stopSharp") { self.stopSharp() }
     Function("lastEnds") { [[String: Any]]() }
     // (An iPhone rings by a notice only, and runs nothing for long in the background without a call.)
     Function("listen") { (_: Bool) -> Void in return }

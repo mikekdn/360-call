@@ -92,6 +92,16 @@ test('two phones in a call, and the 360 camera', options, async () => {
     await until('the view on what moves', () => Math.abs(ben.view.yaw - Math.PI / 2) < 0.1);
     await until('Ann following too', () => Math.abs(ann.aim().yaw - Math.PI / 2) < 0.15);
 
+    // The camera's own phone pauses its picture, which then comes black: seen as such only once it lasts, and gone as soon as it is back.
+    let light = 90;
+    ann.glance = async () => new Uint8Array(ACROSS * DOWN).fill(light);
+    light = 0;
+    await wait(700);
+    assert.equal(ann.state.black360, false, 'a black start is not taken for a paused camera');
+    await until('the paused camera', () => ann.state.black360);
+    light = 90;
+    await until('the camera back', () => !ann.state.black360);
+
     // Ann leaves, and Ben no longer has her picture.
     const hers = ann.state.place;
     await ann.leave();
@@ -102,6 +112,53 @@ test('two phones in a call, and the 360 camera', options, async () => {
   // The chat says who came and went, once each.
   const notes = (await client().latestChat()).messages.filter((one) => one.id > before && one.kind === 'info').map((one) => one.text).sort();
   assert.deepEqual(notes, ['Ann joined the room', 'Ann left the room', 'Ben joined the room', 'Ben left the room']);
+});
+
+test('sending from a 360 camera linked with the phone', options, async () => {
+  const key = 'a made-up password';
+  const { name: room } = await client('ann', '-').createRoom(`cam ${Date.now() % 100_000}`, key);
+  const { mediaDevices } = await import('./webrtc');
+  const picture = async () => (await mediaDevices.getUserMedia({ video: true })).getTracks()[0];
+  const looks: unknown[] = [];
+  let [running, cutting] = [false, false];
+  let gone: (why: string) => void = () => {};
+  const withCamera: Phone = {
+    ...quiet,
+    camera360: { how: 'made up', async start(_size, step, over) { step('Found it'); gone = over; running = true; const track = await picture(); track.getSettings ??= () => ({}); return track; }, stop() { running = false; } },
+    sharpCut: { async start() { cutting = true; return picture(); }, look(at) { looks.push(at); }, stop() { cutting = false; } },
+  };
+  const ann = new Call(client('ann', room, key), 'Ann', withCamera);
+  const ben = new Call(client('ben', room, key), 'Ben', quiet);
+  ann.screen = ben.screen = { width: 400, height: 800 };
+  try {
+    ann.join({ talking: true });
+    ben.join();
+    await until('Ann talking from a place', () => ann.state.sending === 'connected');
+    await ann.start360();
+    assert.equal(ann.state.place, 0, 'the place is free again');
+    assert.ok(ann.state.talking && ann.state.around && ann.state.sending360 === 'on');
+    await until('Ben on the 360 picture', () => ben.state.link360 === 'connected');
+    await until('the sharp picture, once Ben watches', () => !!ben.state.sharp && cutting);
+    // The sharp part follows the room's view, for as wide as Ben's screen sees.
+    ben.drag(-300, 0);
+    const turned = ben.aim().yaw;
+    await until('the sharp part there', () => Math.abs(((looks.at(-1) as { yaw: number } | null)?.yaw ?? 9) - turned) < 0.01);
+    assert.equal(ann.state.sharp, null, 'Ann does not fetch her own picture');
+    // Only the phone with the camera can lock the view.
+    ann.toggleLock();
+    await until('the lock', () => ann.state.locked && ben.state.status === 'Ann has locked the view.');
+    const held = ann.aim().yaw;
+    ben.drag(-300, 0);
+    await wait(500);
+    assert.ok(Math.abs(ann.aim().yaw - held) < 0.01);
+    ann.toggleLock();
+    await until('no lock', () => !ann.state.locked);
+    // The camera is unplugged: the picture ends for both, and Ann goes on talking from a place.
+    gone('The camera was disconnected.');
+    await until('the end of it', () => ann.state.sending360 === 'off' && !running && !cutting);
+    await until('Ben without it', () => ben.state.link360 === 'nobody', 30);
+    await until('Ann heard again', () => ann.state.talking && ann.state.sending === 'connected');
+  } finally { await Promise.all([ann.leave(), ben.leave()]); }
 });
 
 test('phone to phone: the server only passes the introduction', options, async () => {
@@ -139,7 +196,10 @@ test('phone to phone on one Wi-Fi: the QR code is enough', options, async () => 
     async open(host: object) { assert.deepEqual(host, place); return offered; },
     async answer(answer: string) { answered(answer); },
   };
-  const host = DirectCall.host(null, 'Ann', quiet, wifi);
+  const { mediaDevices } = await import('./webrtc');
+  let running = false;
+  const babyCam: Phone = { ...quiet, camera360: { how: 'made up', async start() { running = true; return (await mediaDevices.getUserMedia({ video: true })).getTracks()[0]; }, async stop() { running = false; } } };
+  const host = DirectCall.host(null, 'Ann', babyCam, wifi);
   await until('a QR code', () => !!host.state.scan);
   assert.equal(host.state.scan, hostCodeText(place));
   const guest = DirectCall.scanned(readHostCode(host.state.scan!)!, 'Ben', quiet, wifi);
@@ -147,5 +207,10 @@ test('phone to phone on one Wi-Fi: the QR code is enough', options, async () => 
     await until('both connected', () => host.state.connected && guest.state.connected);
     assert.ok(stopped && !host.state.scan);
     await until('a way to chat', () => guest.say('Hello'));
+    // A baby cam with a 360 camera: the other phone knows that it can look around in the picture.
+    await host.start360();
+    await until('the 360 picture', () => guest.state.seen && !!guest.state.around && !!host.state.around);
+    await host.stop360();
+    await until('the end of it', () => !guest.state.around && !running);
   } finally { host.end(); guest.end(); }
 });

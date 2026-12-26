@@ -8,11 +8,12 @@ import { RTCPIPView, RTCView } from 'react-native-webrtc';
 import { PanoView, smallWindow, type Numbers, type PanoViewRef } from '../../modules/pano-view';
 import type { RoomModel } from '../app/room';
 import type { Big, Call, Person } from '../call/call';
+import { isTestServer } from '../core/address';
 import { useStore } from '../core/store';
 import { Backdrop, colorOf, colors, Icon, Pill, RoundButton, Words } from './look';
 
 /** The test phones, whose server is the computer they run on, show some figures for the test to read. */
-const isTest = (call: Call) => /^http:\/\/(10\.0\.2\.2|127\.0\.0\.1):/.test(call.server);
+const isTest = (call: { server: string }) => isTestServer(call.server);
 
 /**
  * The call: one picture fills the screen, the rest are tiles along the top (down the left when the
@@ -55,7 +56,7 @@ export function CallScreen({ room, call, small, onMenu }: { room: RoomModel; cal
   const lonely = tiles.length === 1 ? tiles[0] : null;
 
   const tile = (one: Exclude<Big, null>) => (
-    <Pressable key={one} accessibilityRole="button" accessibilityLabel={one === 'around' ? 'The 360 camera' : one === 'me' ? 'Your camera' : state.people.find((p) => p.place === one)?.name || 'Someone in the call'}
+    <Pressable key={one} accessibilityRole="button" accessibilityLabel={one === 'around' ? 'The 360 camera' : one === 'me' ? 'Your camera' : state.people.find((p) => p.place === one)?.name || `Place ${one}`}
       onPress={() => { touch(); if (can(one)) call.enlarge(one); }} style={[size(one), { borderRadius: 16, overflow: 'hidden', backgroundColor: '#000' }]}>
       {one === 'around' ? <Around call={call} around={state.around!} sharp={null} top={0} main={false} onTouch={touch} />
         : one === 'me' ? <RTCView testID="mine" streamURL={state.mine!.toURL()} mirror={state.front} zOrder={1} objectFit="cover" style={{ flex: 1 }} />
@@ -67,13 +68,18 @@ export function CallScreen({ room, call, small, onMenu }: { room: RoomModel; cal
   const floats = big !== null && big !== 'me' && !state.dark;
   useEffect(() => { smallWindow(floats); return () => smallWindow(false); }, [floats]);
   const flat = big === 'around' ? state.flat : person?.seen ? person.stream : null;
+  // A 360 picture that went black is out of sight but still looked at, or nothing would notice its coming back.
+  const blackWatch = state.around && state.black360 && (
+    <View pointerEvents="none" style={{ position: 'absolute', width: 2, height: 2, opacity: 0 }}><Around call={call} around={state.around} sharp={null} top={0} main={false} onTouch={touch} /></View>
+  );
   if (Platform.OS === 'android' && width < 260 && height < 400) { // (that window)
-    return <View style={{ flex: 1, backgroundColor: '#000' }}><Picture call={call} big={big} person={person} others={others} top={0} main={false} onTouch={touch} tiny /></View>;
+    return <View style={{ flex: 1, backgroundColor: '#000' }}>{blackWatch}<Picture call={call} big={big} person={person} others={others} top={0} main={false} onTouch={touch} tiny /></View>;
   }
 
   if (small) {
     return (
       <Pressable testID="smallCall" accessibilityRole="button" accessibilityLabel="Back to the call" onPress={() => room.showChat(false)} style={[styles.small, { top: edges.top + 68 }]}>
+        {blackWatch}
         <View pointerEvents="none" style={{ flex: 1 }}><Picture call={call} big={big} person={person} others={others} top={0} main={false} onTouch={touch} tiny /></View>
       </Pressable>
     );
@@ -86,6 +92,7 @@ export function CallScreen({ room, call, small, onMenu }: { room: RoomModel; cal
   return (
     <View style={{ flex: 1, backgroundColor: '#000' }}>
       <StatusBar style="light" hidden={!shown} />
+      {blackWatch}
       {Platform.OS === 'ios' && flat && <RTCPIPView streamURL={flat.toURL()} objectFit="cover" iosPIP={{ enabled: true, startAutomatically: true, stopAutomatically: true, preferredSize: { width: 180, height: 240 } }} style={{ position: 'absolute', left: width / 2 - 45, top: height / 2 - 60, width: 90, height: 120 }} />}
       <Pressable style={StyleSheet.absoluteFill} onPress={touch} accessible={false}><Picture call={call} big={big} person={person} others={others} top={edges.top} main onTouch={touch} /></Pressable>
 
@@ -122,7 +129,7 @@ export function CallScreen({ room, call, small, onMenu }: { room: RoomModel; cal
           <Animated.View style={off(state.talking)} pointerEvents={state.talking ? hidden : 'auto'}><RoundButton id="talk" icon={state.talking ? 'mic' : 'micOff'} label={state.talking ? 'Stop talking' : 'Talk'} off={!state.talking} onPress={() => { touch(); void call.toggleTalking(); }} /></Animated.View>
           <Animated.View style={off(state.camera)} pointerEvents={state.camera ? hidden : 'auto'}><RoundButton id="camera" icon={state.camera ? 'camera' : 'cameraOff'} label={state.camera ? 'Stop camera' : 'Share camera'} off={!state.camera} onPress={() => { touch(); void call.toggleCamera(); }} /></Animated.View>
           <Animated.View style={off(state.sound)} pointerEvents={state.sound ? hidden : 'auto'}><RoundButton id="sound" icon={state.sound ? 'sound' : 'soundOff'} label={state.sound ? 'Turn sound off' : 'Turn sound on'} off={!state.sound} onPress={() => { touch(); call.toggleSound(); }} /></Animated.View>
-          {state.camera && <Animated.View style={faded} pointerEvents={hidden}><RoundButton id="flip" icon="flip" label="Switch between front and back camera" onPress={() => { touch(); call.flipCamera(); }} /></Animated.View>}
+          {state.camera && state.sending360 !== 'on' && <Animated.View style={faded} pointerEvents={hidden}><RoundButton id="flip" icon="flip" label="Switch between front and back camera" onPress={() => { touch(); call.flipCamera(); }} /></Animated.View>}
           <Animated.View style={faded} pointerEvents={hidden}><RoundButton id="hangup" icon="endCall" label="End call" size={60} fill={colors.end} onPress={room.endCall} /></Animated.View>
         </View>
       </View>
@@ -186,8 +193,11 @@ function PersonTile({ person }: { person: Person }) {
 
 const styles = StyleSheet.create({ small: { position: 'absolute', right: 20, width: 120, height: 150, borderRadius: 18, overflow: 'hidden', borderWidth: 2, borderColor: colors.go, backgroundColor: '#000' } });
 
+/** Who says where the 360 view looks: a room's call, or a phone on its own (DirectScreen). */
+export type Looking = Pick<Call, 'server' | 'aim' | 'drag' | 'pinch' | 'view' | 'touching' | 'screen' | 'glance' | 'findPeople'>;
+
 /** The 360 view with its fingers: one turns it, two zoom. Where it looks is worked out here, for both phones. */
-function Around({ call, around, sharp, top, main, onTouch }: Pick<Call['state'], 'sharp'> & { around: NonNullable<Call['state']['around']>; call: Call; top: number; /** Fills the screen, and takes fingers. */ main: boolean; onTouch: () => void }) {
+export function Around({ call, around, sharp, top, main, onTouch }: Pick<Call['state'], 'sharp'> & { around: NonNullable<Call['state']['around']>; call: Looking; top: number; /** Fills the screen, and takes fingers. */ main: boolean; onTouch: () => void }) {
   const view = useRef<PanoViewRef>(null);
   const [last, setLast] = useState<Numbers | null>(null);
   const [aim, setAim] = useState('');
@@ -198,7 +208,7 @@ function Around({ call, around, sharp, top, main, onTouch }: Pick<Call['state'],
     const next = (now: number) => {
       const { yaw, pitch, tanV } = call.aim();
       void view.current?.look(yaw, pitch, tanV).catch(() => {});
-      if (now - shown > 250) { shown = now; setAim(`yaw ${yaw.toFixed(3)} pitch ${pitch.toFixed(3)} fov ${call.view.fov.toFixed(1)}`); }
+      if (now - shown > 250) { shown = now; setAim(`yaw ${yaw.toFixed(3)} pitch ${pitch.toFixed(3)} fov ${((Math.atan(tanV) * 360) / Math.PI).toFixed(1)}`); }
       frame = requestAnimationFrame(next);
     };
     frame = requestAnimationFrame(next);
