@@ -1,0 +1,118 @@
+# 360 Call: every feature, app by app
+
+One list for `android/` (Android), `ios/` (iPhone) and `app/` (Shared, the one app for both phones). Whoever adds or changes a feature changes its line here in the same pull request.
+
+- **yes**: there.
+- **built**: written in the shared app, not yet tried on a real phone.
+- **part**: there, with what is missing.
+- **no**: not there.
+- **web**: in the Android app only on the web page it shows during a call.
+
+Taken from the code on Dec 26, 2026. In the shared app, "yes" was seen working on test phones for both. One real call has been made with it, on an iPhone, with sound and picture arriving.
+
+## Rooms and joining
+
+| Feature | Android | iPhone | Shared |
+| --- | --- | --- | --- |
+| Join by server, room name and password | yes | yes | yes |
+| Join by a pasted link | no | yes | yes |
+| List of rooms, last message, unread count, "call in progress" | yes | yes | built |
+| Renamed or deleted rooms follow by themselves | yes | yes | built |
+| Leave a room | yes | yes | built |
+| Changed password asks again | no | yes | built |
+| How many people have the room open, beside its name | yes | no | built |
+| Name change told in the chat | yes | yes | built |
+
+## Accounts and admin
+
+| Feature | Android | iPhone | Shared |
+| --- | --- | --- | --- |
+| Sign in by name and password, register, forgot, sign out | yes | yes | built |
+| Sign in with Google | yes | yes | built, needs a client ID for each app |
+| The account's rooms come and go by themselves | yes | yes | built |
+| Admin: accounts page, and managing a room | yes | yes | built |
+| A dot when accounts wait to be approved | yes | no | built |
+| Create a room | yes | yes | built |
+
+## Chat
+
+| Feature | Android | iPhone | Shared |
+| --- | --- | --- | --- |
+| Text, live, older messages on scrolling up | yes | yes | yes |
+| Someone joined or left the room | yes | yes | yes |
+| Reply, and jump to what is quoted | yes | yes | built |
+| Six reactions | yes | yes | built |
+| Edit, delete, copy, forward | yes | yes | built |
+| Like that grows while held, choose the room's like | yes | yes | built |
+| "is typing", "seen by" | yes | yes | built |
+| "New messages" line, "Latest messages" button, times | yes | yes | built |
+| Search, save the whole chat | yes | yes | built |
+| Links that open, with the page's title | yes | yes | built |
+| Send photos, videos and files up to 100 MB | yes | yes | built |
+| Take a photo or a 30 second video | yes | yes | built |
+| Voice messages | yes | yes | built |
+| Pictures and videos shown, full screen, saved | yes | yes | built |
+| Profile pictures | yes | yes | built |
+
+## Calls
+
+| Feature | Android | iPhone | Shared |
+| --- | --- | --- | --- |
+| See and hear up to six others, names on tiles | yes | yes | yes |
+| Mute, camera, flip | yes | yes | yes |
+| Join with voice or with video at once | yes | yes | built |
+| Everyone's sound off | web | yes | built |
+| Choose speaker, earpiece or headset | yes | yes | built |
+| Tap a tile to make it large | yes | yes | built |
+| Small picture of yourself that can be moved | yes | yes | built |
+| Sound first on a weak connection, then sound only, "Try video" | yes | yes | built |
+| Tile edge shows a weak connection | web | yes | built |
+| Chat during the call, the call as a small picture over it | yes | yes | built |
+| Ring everyone, answer or decline | yes | yes | built |
+| Ringing over the lock screen | yes | no | Android: built. iPhone: a notice only |
+| Small window over other apps | yes | yes | built |
+| Call goes on with the screen off or locked | yes | yes | built |
+| Dark screen that saves power | yes | yes | built |
+| Child lock | yes | no | built |
+| Snapshot of the picture | no | yes | built |
+
+## 360 view
+
+| Feature | Android | iPhone | Shared |
+| --- | --- | --- | --- |
+| Drag, pinch, turn by moving the phone | web | yes | yes |
+| One shared view, one person turns it | yes | yes | yes |
+| Sharp picture over the small one | web | yes | yes |
+| Recenter | web | yes | built |
+| Viewpoints (saved directions) | yes, camera phone | yes | built |
+| Lock the view | yes, camera phone | shows it | shows it |
+| Follow movement, with a smooth pan | yes, camera phone | no | built |
+| Stay with people, not with a television or a fan | yes, camera phone | no | built |
+
+## Sending from an Insta360 X6
+
+| Feature | Android | iPhone | Shared |
+| --- | --- | --- | --- |
+| By cable | yes | no: Insta360 offers only Wi-Fi and Bluetooth for iPhones | no |
+| Over the camera's Wi-Fi | no | no | no |
+| Sharp view cut where people look, size fits the connection | yes | no | no |
+| Baby cam by QR, without a server | yes | no | no |
+
+## Phone to phone, alerts, settings
+
+| Feature | Android | iPhone | Shared |
+| --- | --- | --- | --- |
+| Phone to phone by a six digit code | yes | yes | built |
+| Phone to phone by QR on the same Wi-Fi, without a server | yes | yes | built |
+| Alert on sound or movement | yes | yes | built |
+| Notices of messages, joining and calls in the background | yes | part: a while only | Android: built, for every room. iPhone: built, a while only |
+| Notices on or off for each room | yes | yes | built |
+| Name, profile picture, server | yes | yes | built |
+| Share the room's link | yes | yes | built |
+| App updates itself | yes | TestFlight | iPhone: TestFlight. Android: no, the server hands out one app only, the current one |
+| Log with a share button | no | no | yes |
+| Crash reports to the server | yes | no | built |
+
+## On the web page only
+
+Share the screen, control a shared screen, record a call.
