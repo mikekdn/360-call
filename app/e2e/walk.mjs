@@ -194,6 +194,12 @@ await step('the chat during the call', async () => {
 });
 await step('share the camera', async () => {
   await press('camera');
+  if (!android) { // Apple's simulator has no camera, so there is only this phone's own tile and a call that goes on.
+    await wait(5000);
+    if (!(await ask('GET', `${here}/source`)).includes('Your camera')) throw new Error('no tile for this phone');
+    await picture('7-camera');
+    return `${await until('where', /sending: connected/)}; no picture, as the simulator has no camera`;
+  }
   let lanes = '';
   for (let n = 0; n < 40 && !/H264|VP8|VP9|H265|AV1/.test(lanes); n++) {
     await wait(1000);
