@@ -429,6 +429,20 @@
             android:layout_marginTop="8dp"
             android:orientation="vertical" />
 
+        <!-- Shown to the owner and admins: the accounts, from the server's admin page. -->
+        <Button
+            android:id="@+id/adminButton"
+            android:layout_width="match_parent"
+            android:layout_height="48dp"
+            android:layout_marginTop="10dp"
+            android:background="@drawable/pill_input"
+            android:stateListAnimator="@null"
+            android:text="Admin settings"
+            android:textAllCaps="false"
+            android:textColor="#FFFFFF"
+            android:textSize="16sp"
+            android:visibility="gone" />
+
         <!-- Shown while an account is signed in on this phone. -->
         <Button
             android:id="@+id/signOutButton"

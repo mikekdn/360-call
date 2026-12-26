@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>360 Call: rooms</title>
+<title>360 Call: admin settings</title>
 <style>
   :root { color-scheme: dark; }
   /* The look of the app and the call page: the blue-to-violet background, soft rounded cards,
@@ -74,9 +74,10 @@
 </head>
 <body>
 <main>
-  <h1>Rooms</h1>
+  <h1>Admin settings</h1>
   <p class="dim" id="summary">Loading…</p>
-  <!-- Rooms are created from the app or the call page (the plus on the list of rooms). -->
+  <!-- Rooms are not managed here: each is created from the app or the call page (the plus on the
+       list of rooms) and managed from its own "Manage room", which opens this page for that room. -->
   <p id="note"></p>
 
   <div id="blocked"></div>
@@ -91,6 +92,9 @@ const note = document.getElementById('note');
 const shownPasswords = new Set(); // rooms whose password is on show
 const asked = new URLSearchParams(location.search);
 const onlyRoom = asked.get('room') || '';
+// ?only=users (the app's "Admin settings"): just the accounts, to approve and manage people;
+// the server's own setup (Google client ID, mail account, rooms, kit) is left to the full page.
+const onlyUsers = asked.get('only') === 'users';
 let lastDrawn = '';
 let editing = false; // true while a room's name has been changed in its field but not yet confirmed
 
@@ -456,7 +460,7 @@ function usersCard(state) {
   clientId.onblur = () => { editing = false; };
   keep.onclick = () => { editing = false; send('google', { clientId: clientId.value.trim() }); };
   google.append(element('span', { className: 'label', textContent: `Sign in with Google: ${state.googleClientId ? 'on' : 'off (paste a client ID to switch it on)'}` }), clientId, keep);
-  card.append(google);
+  if (!onlyUsers) card.append(google);
   // The mail account that sends password-reset links (its SMTP server, such as smtp.gmail.com
   // on port 465 with an app password). The password is typed here and never shown again.
   const mail = state.mail || {};
@@ -477,7 +481,7 @@ function usersCard(state) {
     const to = await ask({ title: 'Send a test message', text: 'To which address?', input: mail.user || '', yes: 'Send' });
     if (to && await send('mail-test', { to })) say(`Test message sent to ${to}.`);
   };
-  card.append(
+  if (!onlyUsers) card.append(
     element('div', { className: 'row' }, element('span', { className: 'label', textContent: `Password-reset mail: ${mail.ready ? 'on' : 'off (until a mail account is saved, people who forget their password show here as “Asked for a reset”)'}` }), host, port),
     element('div', { className: 'row' }, user, secret, saveMail, ...(mail.ready ? [test] : [])));
   for (const user of users) {
@@ -655,6 +659,7 @@ async function refresh(force) {
   document.getElementById('summary').textContent =
     (state.publicName ? `Friends join at https://${state.publicName}/call/ with a room and its password, or with a room's shared link.`
       : 'No public address is set up; rooms work on the home network only.') +
+    ' To manage a room, open its “Manage room” on the list of rooms.' +
     (state.mediaServerUp ? '' : ' The media server is not answering, so who is connected is unknown.');
   // Opened for one room (the app's and the call page's "Manage room"): only that room is shown.
   if (onlyRoom) {
@@ -663,14 +668,17 @@ async function refresh(force) {
     if (!found.length) roomsEl.append(element('p', { className: 'card dim', textContent: `There is no room "${onlyRoom}" any more.` }));
     return;
   }
+  if (onlyUsers) {
+    document.getElementById('blocked').replaceChildren(usersCard(state));
+    return;
+  }
   document.getElementById('kit').replaceChildren(kitCard(state));
   document.getElementById('blocked').replaceChildren(...setupCard(state), ...blockedCard(state), usersCard(state));
-  roomsEl.replaceChildren(...state.rooms.map(roomCard));
-  if (!state.rooms.length) roomsEl.append(element('p', { className: 'card dim', textContent: 'No rooms yet. Create one with the plus on the list of rooms, in the app or on the call page.' }));
+  roomsEl.replaceChildren(); // (rooms are managed one at a time, from each room's "Manage room")
 }
 
 if (asked.has('card')) document.body.classList.add('embedded');
-if (onlyRoom) document.body.classList.add('one');
+if (onlyRoom || onlyUsers) document.body.classList.add('one');
 
 refresh(true);
 setInterval(() => refresh(false), 3000);

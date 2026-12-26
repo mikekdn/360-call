@@ -4184,8 +4184,14 @@ class MainActivity : AppCompatActivity() {
      * and deleting it. It is the server's admin page (which only answers there), opened for this
      * one room and drawn to sit in a card of the app.
      */
+    private fun manageRoom(room: String) = adminCard("Manage room", "room=${java.net.URLEncoder.encode(room, "UTF-8")}")
+
+    /** "Admin settings", for the owner and admins: the accounts only (approve, rooms, admins, remove). */
+    private fun manageUsers() = adminCard("Admin settings", "only=users")
+
+    /** Opens the server's admin page in a card of the app, at the part [query] asks for. */
     @android.annotation.SuppressLint("SetJavaScriptEnabled")
-    private fun manageRoom(room: String) {
+    private fun adminCard(title: String, query: String) {
         fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()
         val page = android.webkit.WebView(this).apply {
             settings.javaScriptEnabled = true
@@ -4204,9 +4210,9 @@ class MainActivity : AppCompatActivity() {
             addJavascriptInterface(object { @android.webkit.JavascriptInterface fun key(): String = key }, "X6Admin")
             val server = serverInput.text.toString().trim()
             val admin = CallAddress.site(server) + if (CallAddress.isPublic(server)) "/call/admin" else "/admin"
-            loadUrl("$admin?card=1&room=${java.net.URLEncoder.encode(room, "UTF-8")}")
+            loadUrl("$admin?card=1&$query")
         }
-        val box = appDialog("Manage room", null, listOf(page), listOf("Done" to { box: AppDialog -> box.dialog.dismiss() }))
+        val box = appDialog(title, null, listOf(page), listOf("Done" to { box: AppDialog -> box.dialog.dismiss() }))
         // Renamed or deleted there, perhaps: the list is asked for again.
         box.dialog.setOnDismissListener { page.destroy(); if (roomsShowing) checkServerNetwork() }
     }
@@ -4219,6 +4225,11 @@ class MainActivity : AppCompatActivity() {
             // ignores android:backgroundTint in the layout.
             backgroundTintList = ColorStateList.valueOf(Color.rgb(0xFF, 0x3B, 0x30))
             setOnClickListener { showSetup(false); signOut() }
+        }
+        // For the owner and admins only (the server says who is one, see checkServerNetwork).
+        findViewById<android.widget.Button>(R.id.adminButton).apply {
+            visibility = if (accountKey().isNotEmpty() && onServerNetwork) View.VISIBLE else View.GONE
+            setOnClickListener { showSetup(false); manageUsers() }
         }
         if (!show && setupPanel.visibility == View.VISIBLE) applyName()
         setupPanel.visibility = if (show) View.VISIBLE else View.GONE
