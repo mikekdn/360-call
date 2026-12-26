@@ -221,7 +221,8 @@ class MainActivity : AppCompatActivity() {
         roomInput.setText(room.name)
         // (Setting the password field also makes it the password sent with every request.)
         findViewById<EditText>(R.id.passwordInput).setText(room.password)
-        prefs.edit().putString("room", room.name).apply()
+        prefs.edit().putString("room", room.name)
+            .putStringSet("gone_rooms", prefs.getStringSet("gone_rooms", emptySet()).orEmpty() - room.name).apply()
         rememberRoom(room.name, room.password)
         showRooms(false)
         refreshLikeButton()
@@ -468,9 +469,9 @@ class MainActivity : AppCompatActivity() {
         saveRooms(rooms.map { it.optString("name") }.filter { name -> name.isNotEmpty() && others.none { it.name == name } }.map { SavedRoom(it, key) } + others)
     }
 
-    /** Signed in, and the room this phone is in has left its list: moves to the first room that is on it. */
+    /** The room this phone is in has left its list: moves to the first room that is on it. */
     private fun leaveLostRoom() {
-        if (accountKey().isEmpty() || !outsideCall()) return
+        if (!outsideCall()) return
         val current = roomInput.text.toString().trim()
         val list = savedRooms() + serverRooms
         if (list.isEmpty() || list.any { it.name == current }) return
@@ -935,6 +936,19 @@ class MainActivity : AppCompatActivity() {
     private fun checkServerNetwork() {
         lifecycleScope.launch {
             refreshAccount()
+            // A room on this phone's list by its own password that the server now refuses (it was
+            // deleted, or its password changed) leaves the list. It is remembered as gone, so the
+            // app does not put the room it starts in back on the list. (An account's rooms are
+            // kept right by refreshAccount; a server that cannot be reached refuses nothing.)
+            val server = serverInput.text.toString().trim()
+            if (server.matches(Regex("[A-Za-z0-9.-]+"))) {
+                val key = accountKey()
+                val refused = savedRooms().filter { (key.isEmpty() || it.password != key) && roomRefuses(server, it.name, it.password) == true }
+                if (refused.isNotEmpty()) {
+                    saveRooms(savedRooms().filter { saved -> refused.none { it.name == saved.name } })
+                    prefs.edit().putStringSet("gone_rooms", prefs.getStringSet("gone_rooms", emptySet()).orEmpty() + refused.map { it.name }).apply()
+                }
+            }
             googleClientId = askRooms("-", "google=1", "")?.second?.optString("clientId").orEmpty()
             // (Whether this phone may create and manage rooms: the server goes by the signed-in
             // account, an admin's, and no longer by being on its network once its owner is set up.)
@@ -2268,7 +2282,9 @@ class MainActivity : AppCompatActivity() {
         // The room this phone was already in is the first on the list.
         roomInput.text.toString().trim().let { current ->
             // (Not with an account signed in: its list is the rooms the account may open.)
-            if (current.isNotEmpty() && accountKey().isEmpty() && savedRooms().none { it.name == current }) rememberRoom(current, CallKey.value)
+            // (Nor a room the server has since refused this phone: see checkServerNetwork.)
+            val gone = current in prefs.getStringSet("gone_rooms", emptySet()).orEmpty()
+            if (current.isNotEmpty() && accountKey().isEmpty() && !gone && savedRooms().none { it.name == current }) rememberRoom(current, CallKey.value)
         }
 
         controlButtons = listOf(muteButton, videoButton, chatButton, callButton)

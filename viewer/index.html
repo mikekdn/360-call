@@ -4497,6 +4497,24 @@ async function showRooms(show) {
   const all = onServerNetwork ? (await askRooms('-', 'rooms=1', adminKey())).body.rooms : null;
   serverRooms = Array.isArray(all) ? all.map((found) => ({ name: found.name, key: found.password || '' })) : [];
   if (Array.isArray(all)) all.forEach((found) => setRoomTitle(found.name, found.title));
+  // Elsewhere, a room on the list by its own password or link that the server now refuses (it
+  // was deleted, or its password changed) leaves the list. (An account's rooms are kept right by
+  // refreshAccount; a server that cannot be reached refuses nothing.)
+  if (!serverRooms.length && needsKey) {
+    const account = myAccount();
+    const refused = [];
+    for (const saved of savedRooms()) {
+      if (account && saved.key === account.key) continue;
+      try {
+        const answer = await window.fetch(`${chatBase}/chat/${encodeURIComponent(saved.name)}?who=1`, saved.key ? { headers: { 'X-Call-Key': saved.key } } : {});
+        if (answer.status === 401) refused.push(saved.name);
+      } catch (error) { /* not reachable right now: it stays */ }
+    }
+    if (refused.length) {
+      saveRooms(savedRooms().filter((saved) => !refused.includes(saved.name)));
+      fillRooms();
+    }
+  }
   if (!serverRooms.length) return;
   // A room opened here before that the server no longer has was deleted, and leaves the list.
   // (A renamed room is still there: only its display name changes.)
