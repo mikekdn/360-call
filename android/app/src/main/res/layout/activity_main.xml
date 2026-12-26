@@ -314,15 +314,53 @@
         android:orientation="vertical"
         android:padding="20dp">
 
-        <TextView
-            android:layout_width="wrap_content"
+        <!-- The card's tabs: Settings, and for the owner and admins Admin (the accounts). With
+             one tab only, "Settings" reads as the card's title. -->
+        <LinearLayout
+            android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginStart="6dp"
             android:layout_marginBottom="14dp"
-            android:text="@string/settings"
-            android:textColor="#FFFFFF"
-            android:textSize="20sp"
-            android:textStyle="bold" />
+            android:orientation="horizontal">
+
+            <TextView
+                android:id="@+id/settingsTab"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:paddingTop="4dp"
+                android:paddingBottom="4dp"
+                android:text="@string/settings"
+                android:textColor="#FFFFFF"
+                android:textSize="20sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/adminTab"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="22dp"
+                android:paddingTop="4dp"
+                android:paddingBottom="4dp"
+                android:text="Admin"
+                android:textColor="#FFFFFF"
+                android:textSize="20sp"
+                android:textStyle="bold"
+                android:visibility="gone" />
+        </LinearLayout>
+
+        <!-- The Admin tab: the accounts, from the server's admin page (put in when the tab opens). -->
+        <FrameLayout
+            android:id="@+id/adminBody"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:visibility="gone" />
+
+        <!-- The Settings tab. -->
+        <LinearLayout
+            android:id="@+id/settingsBody"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical">
 
         <!-- This person: their picture (a tap chooses one) beside their name and, under it, the
              largest size the 360 picture is sent at (the call steps down from it by itself when
@@ -429,20 +467,6 @@
             android:layout_marginTop="8dp"
             android:orientation="vertical" />
 
-        <!-- Shown to the owner and admins: the accounts, from the server's admin page. -->
-        <Button
-            android:id="@+id/adminButton"
-            android:layout_width="match_parent"
-            android:layout_height="48dp"
-            android:layout_marginTop="10dp"
-            android:background="@drawable/pill_input"
-            android:stateListAnimator="@null"
-            android:text="Admin settings"
-            android:textAllCaps="false"
-            android:textColor="#FFFFFF"
-            android:textSize="16sp"
-            android:visibility="gone" />
-
         <!-- Shown while an account is signed in on this phone. -->
         <Button
             android:id="@+id/signOutButton"
@@ -486,6 +510,7 @@
                 android:textIsSelectable="true"
                 android:textSize="11sp" />
         </ScrollView>
+        </LinearLayout>
     </LinearLayout>
     </ScrollView>
 

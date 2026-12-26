@@ -59,6 +59,14 @@
   .mark[hidden] { display: none; }
   .ends { margin-top: 16px; padding-top: 14px; border-top: 1px solid rgba(255, 255, 255, .14); }
   .ends button { flex: 1 1 0; }
+  /* An account's line: a tap opens what is behind it. */
+  .fold { cursor: pointer; user-select: none; -webkit-user-select: none; }
+  .fold .chevron { flex: none; width: 14px; opacity: .7; }
+  .devices { margin-top: 10px; }
+  .devices .device { margin-top: 6px; padding: 8px 8px 8px 14px; border-radius: 16px; background: rgba(255, 255, 255, .08); align-items: center; }
+  .devices .device strong { display: block; font-weight: 600; }
+  .devices .device .when { display: block; font-size: 12px; }
+  .devices .device button { flex: none; }
   /* A question, in a card over the dimmed page. */
   .veil { position: fixed; inset: 0; z-index: 9; display: flex; align-items: center; justify-content: center; padding: 16px;
     background: rgba(8, 10, 28, .6); }
@@ -423,6 +431,18 @@ function copyRow({ label, value, secret, shownKey }) {
 // Accounts: people who registered with a name and password. One waiting to be approved has its
 // rooms ticked first (kept here until Approve is pressed); for an approved one a tap on a room
 // gives or takes it away at once.
+const openUsers = new Set(); // accounts whose line is open (their devices, rooms and buttons on show)
+/** "5 minutes ago", "yesterday", "on 3 Dec": how long since a time the server gave. */
+function ago(time) {
+  const minutes = Math.round((Date.now() - Date.parse(time)) / 60000);
+  if (!Number.isFinite(minutes)) return 'some time ago';
+  if (minutes < 2) return 'just now';
+  if (minutes < 60) return `${minutes} minutes ago`;
+  if (minutes < 120) return 'an hour ago';
+  if (minutes < 24 * 60) return `${Math.round(minutes / 60)} hours ago`;
+  if (minutes < 48 * 60) return 'yesterday';
+  return `on ${new Date(time).toLocaleDateString(undefined, { day: 'numeric', month: 'short' })}`;
+}
 const picked = new Map(); // waiting account's name -> Set of rooms ticked for it
 
 // Setting up the server: until the owner has signed in, this page (open to the home network
@@ -495,7 +515,33 @@ function usersCard(state) {
       ...(user.google ? [element('span', { className: 'pill', textContent: 'Google' })] : []),
       ...(user.admin ? [element('span', { className: 'pill live', textContent: user.owner ? 'Owner' : 'Admin' })] : []),
       element('span', { className: `pill ${user.approved ? 'live' : 'warn'}`, textContent: user.approved ? 'Approved' : 'Waiting' }));
-    if (user.approved && user.devices) head.append(element('span', { className: 'pill', textContent: user.devices === 1 ? 'signed in on 1 device' : `signed in on ${user.devices} devices` }));
+    // The list stays short: a line for each person, and a tap on it opens what is behind it (the
+    // devices signed in, the rooms, the buttons). Someone waiting for approval starts open.
+    const isOpen = openUsers.has(user.id) || !user.approved;
+    head.classList.add('fold');
+    head.prepend(element('span', { className: 'chevron', textContent: isOpen ? '▾' : '▸' }));
+    head.setAttribute('role', 'button');
+    head.setAttribute('aria-expanded', String(isOpen));
+    head.tabIndex = 0;
+    const flip = () => { if (openUsers.has(user.id)) openUsers.delete(user.id); else openUsers.add(user.id); refresh(true); };
+    if (user.approved) { head.onclick = flip; head.onkeydown = (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); flip(); } }; }
+    // The devices signed in, one by one, each with its own "Sign out".
+    const devicesRow = element('div', { className: 'devices' });
+    devicesRow.append(element('span', { className: 'label', textContent: 'Signed in on' }));
+    if (!(user.signins || []).length) devicesRow.append(element('span', { className: 'dim', textContent: 'No device' }));
+    for (const device of user.signins || []) {
+      const line = element('div', { className: 'row device' });
+      const when = device.seen ? `last here ${ago(device.seen)}` : device.since ? `signed in ${ago(device.since)}` : 'signed in before devices were listed';
+      const off = element('button', { type: 'button', textContent: 'Sign out' });
+      off.onclick = async () => {
+        if (device.here && !await ask({ title: 'Sign out this device?', text: 'This is the device you are using now: you will have to sign in again.', yes: 'Sign out', danger: true })) return;
+        send('user', { id: user.id, signoutDevice: device.id });
+      };
+      line.append(element('span', { className: 'grow' },
+        element('strong', { textContent: `${device.what || 'Device'}${device.here ? ' (this device)' : ''}` }),
+        element('span', { className: 'dim when', textContent: when })), off);
+      devicesRow.append(line);
+    }
     const roomsRow = element('div', { className: 'row' });
     roomsRow.append(element('span', { className: 'label', textContent: 'Rooms' }));
     for (const room of state.rooms.filter((one) => one.added)) {
@@ -543,7 +589,8 @@ function usersCard(state) {
     }
     // (An admin opens every room, so there is nothing to tick.)
     if (user.admin) roomsRow.replaceChildren(element('span', { className: 'label', textContent: 'Rooms' }), element('span', { className: 'dim', textContent: 'Every room' }));
-    box.append(head, roomsRow, acts);
+    box.append(head);
+    if (isOpen) box.append(...(user.approved ? [devicesRow] : []), roomsRow, acts);
     card.append(box);
   }
   return card;

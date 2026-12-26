@@ -167,6 +167,46 @@ const saveUsers = () => fs.writeFileSync(USERS_FILE, JSON.stringify(users, null,
 const userKey = (name) => String(name).trim().replace(/\s+/g, ' ').toLowerCase();
 const hashPassword = (password, salt) => crypto.scryptSync(String(password), Buffer.from(salt, 'hex'), 32).toString('hex');
 const hashToken = (token) => digest(token).toString('hex');
+// Each sign-in is remembered beside its token ("signins": token hash -> what kind of device,
+// when it signed in, when it was last here), so the owner can see the devices one by one and
+// sign a single one out.
+/** What a request's User-Agent says the device is, in a few plain words. */
+function deviceName(req) {
+  const agent = String(req.headers['user-agent'] || '');
+  const model = (agent.match(/Android [\d.]+; ([^;)]+?)(?: Build|[;)])/) || [])[1];
+  if (/^Dalvik|okhttp/i.test(agent)) return `${model || 'Android phone'} (app)`;
+  if (/; wv\)/.test(agent)) return `${model || 'Android phone'} (app)`;
+  const browser = /Edg\//.test(agent) ? 'Edge' : /OPR\//.test(agent) ? 'Opera' : /Firefox\//.test(agent) ? 'Firefox'
+    : /Chrome\//.test(agent) ? 'Chrome' : /Safari\//.test(agent) ? 'Safari' : '';
+  const system = /iPhone/.test(agent) ? 'iPhone' : /iPad/.test(agent) ? 'iPad' : /Android/.test(agent) ? (model || 'Android')
+    : /Windows/.test(agent) ? 'Windows' : /Mac OS X/.test(agent) ? 'Mac' : /Linux/.test(agent) ? 'Linux' : '';
+  return [browser, system].filter(Boolean).join(' on ') || 'Unknown device';
+}
+/** Signs a device in: a new token for [user], with what the device is. Returns the token. */
+function signInDevice(user, req) {
+  const token = crypto.randomBytes(32).toString('base64url');
+  const now = new Date().toISOString();
+  user.tokens = [...(user.tokens || []), hashToken(token)].slice(-USER_TOKENS_MAX);
+  user.signins = { ...(user.signins || {}), [hashToken(token)]: { what: deviceName(req), since: now, seen: now } };
+  tidySignins(user);
+  return token;
+}
+/** Forgets what is remembered about sign-ins that no longer exist. */
+function tidySignins(user) {
+  const kept = new Set(user.tokens || []);
+  for (const hash of Object.keys(user.signins || {})) if (!kept.has(hash)) delete user.signins[hash];
+}
+/** Notes that a signed-in device was just here (saved at most every ten minutes for each). */
+function sawDevice(user, sent, req) {
+  const hash = hashToken(sent.slice(2));
+  user.signins = user.signins || {};
+  const kept = user.signins[hash] || (user.signins[hash] = { what: '', since: '', seen: '' });
+  const what = deviceName(req);
+  if (kept.what === what && Date.now() - Date.parse(kept.seen || 0) < 10 * 60 * 1000) return;
+  kept.what = what;
+  kept.seen = new Date().toISOString();
+  saveUsers();
+}
 /** The approved account a call key of the form "u.<token>" belongs to, or null. */
 function userOfKey(sent) {
   if (!sent.startsWith('u.') || sent.length < 30) return null;
@@ -340,21 +380,21 @@ async function handleAccount(req, query, reply) {
     const user = users[key];
     if (isOwnerUser(user) && !user.approved) { user.approved = true; console.log('The owner signed in with Google: admin rights now go with that sign-in, not the home network.'); }
     if (!user.approved) return reply(403, { error: 'Your account is waiting to be approved. Sign in again once the owner has approved it.', pending: true });
-    const token = crypto.randomBytes(32).toString('base64url');
-    user.tokens = [...(user.tokens || []), hashToken(token)].slice(-USER_TOKENS_MAX);
+    const token = signInDevice(user, req);
     saveUsers();
     return reply(200, { name: user.name, key: `u.${token}`, rooms: roomsOfUser(user) });
   }
   if (query.has('account')) {
     const user = userOfKey(String(req.headers[KEY_HEADER] || ''));
     if (!user) return reply(401, { error: 'not signed in' });
+    sawDevice(user, String(req.headers[KEY_HEADER] || ''), req);
     return reply(200, { name: user.name, rooms: roomsOfUser(user), admin: isAdminUser(user) });
   }
   if (req.method !== 'POST') return reply(405, { error: 'not allowed' });
   const asked = await readJson(req);
   if (query.has('signout')) {
     const hashed = hashToken(String(asked.token || '').replace(/^u\./, ''));
-    for (const user of Object.values(users)) user.tokens = (user.tokens || []).filter((token) => token !== hashed);
+    for (const user of Object.values(users)) { user.tokens = (user.tokens || []).filter((token) => token !== hashed); tidySignins(user); }
     saveUsers();
     return reply(200, {});
   }
@@ -431,8 +471,7 @@ async function handleAccount(req, query, reply) {
       return reply(401, { error: 'Wrong name or password.' });
     }
     if (!user.approved) return reply(403, { error: 'This account is still waiting to be approved.', pending: true });
-    const token = crypto.randomBytes(32).toString('base64url');
-    user.tokens = [...(user.tokens || []), hashToken(token)].slice(-USER_TOKENS_MAX);
+    const token = signInDevice(user, req);
     saveUsers();
     return reply(200, { name: user.name, key: `u.${token}`, rooms: roomsOfUser(user) });
   }
@@ -1603,7 +1642,7 @@ function publicName() {
   } catch { return null; }
 }
 
-async function adminState() {
+async function adminState(asker = '') { // asker: the hash of the asking admin's own sign-in
   const listed = await mediaApi('GET', '/v3/paths/list?itemsPerPage=1000');
   const site = publicName();
   const shown = new Map();
@@ -1673,6 +1712,12 @@ async function adminState() {
       id, email: user.email || '', google: Boolean(user.google), owner: isOwnerUser(user), admin: isAdminUser(user), resetAsked: Boolean(user.resetAsked),
       name: user.name, approved: Boolean(user.approved), rooms: (user.rooms || []).filter(roomExists),
       created: user.created || '', devices: (user.tokens || []).length,
+      // Each signed-in device, newest first ("id" is the start of its token's hash, which
+      // names it without being of any use to sign in; "here" marks the one asking).
+      signins: (user.tokens || []).map((hash) => {
+        const kept = (user.signins || {})[hash] || {};
+        return { id: hash.slice(0, 16), what: kept.what || '', since: kept.since || '', seen: kept.seen || '', here: hash === asker };
+      }).reverse(),
     })).sort((a, b) => (a.approved - b.approved) || a.name.localeCompare(b.name)),
     // Addresses shut out just now for too many wrong passwords (see noteWrong).
     blocked: [...guessers].filter(([, guesser]) => guesser.until > Date.now())
@@ -1841,7 +1886,10 @@ async function handleAdmin(req, res, urlPath) {
     });
   }
   if (!isOwner(req) && (ownerReady() || !isThisPc(req))) return reply(401, { error: 'Only for the owner.', owner: true });
-  if (req.method === 'GET' && urlPath === '/admin/state') return reply(200, await adminState());
+  if (req.method === 'GET' && urlPath === '/admin/state') {
+    const sent = String(req.headers[KEY_HEADER] || '');
+    return reply(200, await adminState(sent.startsWith('u.') ? hashToken(sent.slice(2)) : ''));
+  }
   // The developer kit's files, as downloads: /admin/kit/brief, /admin/kit/page, /admin/kit/server
   if (req.method === 'GET' && urlPath.startsWith('/admin/kit/')) {
     const wanted = urlPath.slice('/admin/kit/'.length);
@@ -1917,7 +1965,14 @@ async function handleAdmin(req, res, urlPath) {
     else if (asked.admin !== undefined) {
       if (!user.approved) return reply(400, { error: 'Approve the account first.' });
       user.admin = Boolean(asked.admin);
-    } else if (asked.signout) user.tokens = [];
+    } else if (asked.signout) { user.tokens = []; user.signins = {}; }
+    else if (asked.signoutDevice) {
+      // One device only, named by the start of its token's hash (see "signins" in adminState).
+      const named = String(asked.signoutDevice);
+      if (named.length < 16) return reply(400, { error: 'no such device' });
+      user.tokens = (user.tokens || []).filter((hash) => !hash.startsWith(named));
+      tidySignins(user);
+    }
     else if (asked.password !== undefined) {
       if (user.google) return reply(400, { error: 'This account signs in with Google and has no password here.' });
       if (typed.length < USER_PASSWORD_MIN) return reply(400, { error: `Use at least ${USER_PASSWORD_MIN} characters for the password.` });

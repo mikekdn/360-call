@@ -4186,14 +4186,45 @@ class MainActivity : AppCompatActivity() {
      */
     private fun manageRoom(room: String) = adminCard("Manage room", "room=${java.net.URLEncoder.encode(room, "UTF-8")}")
 
-    /** "Admin settings", for the owner and admins: the accounts only (approve, rooms, admins, remove). */
-    private fun manageUsers() = adminCard("Admin settings", "only=users")
-
     /** Opens the server's admin page in a card of the app, at the part [query] asks for. */
-    @android.annotation.SuppressLint("SetJavaScriptEnabled")
     private fun adminCard(title: String, query: String) {
+        val page = adminPage(query, 300)
+        val box = appDialog(title, null, listOf(page), listOf("Done" to { box: AppDialog -> box.dialog.dismiss() }))
+        // Renamed or deleted there, perhaps: the list is asked for again.
+        box.dialog.setOnDismissListener { page.destroy(); if (roomsShowing) checkServerNetwork() }
+    }
+
+    /**
+     * The settings card's tabs. Admin, for the owner and admins, is the accounts only (approve,
+     * rooms, admins, remove): the server's admin page, put in when the tab opens and taken out
+     * again when it is left.
+     */
+    private fun showSettingsTab(admin: Boolean) {
+        val adminTab = findViewById<TextView>(R.id.adminTab)
+        val settingsTab = findViewById<TextView>(R.id.settingsTab)
+        val body = findViewById<android.widget.FrameLayout>(R.id.adminBody)
+        val mayAdmin = accountKey().isNotEmpty() && onServerNetwork
+        val onAdmin = admin && mayAdmin
+        adminTab.visibility = if (mayAdmin) View.VISIBLE else View.GONE
+        settingsTab.alpha = if (onAdmin) 0.45f else 1f
+        adminTab.alpha = if (onAdmin) 1f else 0.45f
+        settingsTab.setOnClickListener { showSettingsTab(false) }
+        adminTab.setOnClickListener { showSettingsTab(true) }
+        findViewById<View>(R.id.settingsBody).visibility = if (onAdmin) View.GONE else View.VISIBLE
+        body.visibility = if (onAdmin) View.VISIBLE else View.GONE
+        if (onAdmin && body.childCount == 0) body.addView(adminPage("only=users", 230))
+        if (!onAdmin) {
+            (0 until body.childCount).forEach { (body.getChildAt(it) as? android.webkit.WebView)?.destroy() }
+            body.removeAllViews()
+        }
+        setupPanel.scrollTo(0, 0)
+    }
+
+    /** The server's admin page at the part [query] asks for, as tall as fits with [roomDp] kept for what is around it. */
+    @android.annotation.SuppressLint("SetJavaScriptEnabled")
+    private fun adminPage(query: String, roomDp: Int): android.webkit.WebView {
         fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()
-        val page = android.webkit.WebView(this).apply {
+        return android.webkit.WebView(this).apply {
             settings.javaScriptEnabled = true
             settings.domStorageEnabled = true
             webViewClient = android.webkit.WebViewClient()
@@ -4202,7 +4233,7 @@ class MainActivity : AppCompatActivity() {
             // As tall as fits, so the page scrolls inside the card.
             layoutParams = android.widget.LinearLayout.LayoutParams(
                 android.widget.LinearLayout.LayoutParams.MATCH_PARENT,
-                (resources.displayMetrics.heightPixels - dp(300)).coerceAtLeast(dp(240)),
+                (resources.displayMetrics.heightPixels - dp(roomDp)).coerceAtLeast(dp(240)),
             ).apply { bottomMargin = dp(12) }
             // The admin page sits beside the call page (under /call at the public address). It
             // asks the app for the signed-in account's key, which is what the server goes by.
@@ -4212,9 +4243,6 @@ class MainActivity : AppCompatActivity() {
             val admin = CallAddress.site(server) + if (CallAddress.isPublic(server)) "/call/admin" else "/admin"
             loadUrl("$admin?card=1&$query")
         }
-        val box = appDialog(title, null, listOf(page), listOf("Done" to { box: AppDialog -> box.dialog.dismiss() }))
-        // Renamed or deleted there, perhaps: the list is asked for again.
-        box.dialog.setOnDismissListener { page.destroy(); if (roomsShowing) checkServerNetwork() }
     }
 
     private fun showSetup(show: Boolean) {
@@ -4226,11 +4254,8 @@ class MainActivity : AppCompatActivity() {
             backgroundTintList = ColorStateList.valueOf(Color.rgb(0xFF, 0x3B, 0x30))
             setOnClickListener { showSetup(false); signOut() }
         }
-        // For the owner and admins only (the server says who is one, see checkServerNetwork).
-        findViewById<android.widget.Button>(R.id.adminButton).apply {
-            visibility = if (accountKey().isNotEmpty() && onServerNetwork) View.VISIBLE else View.GONE
-            setOnClickListener { showSetup(false); manageUsers() }
-        }
+        // Opens on the Settings tab; closing takes the admin page out again.
+        showSettingsTab(false)
         if (!show && setupPanel.visibility == View.VISIBLE) applyName()
         setupPanel.visibility = if (show) View.VISIBLE else View.GONE
         setupScrim.visibility = setupPanel.visibility
