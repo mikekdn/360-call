@@ -188,6 +188,13 @@ class WatchActivity : AppCompatActivity() {
             @android.webkit.JavascriptInterface
             fun endCall() = runOnUiThread { finish() }
 
+            /**
+             * The page's back arrow: to the room's chat, with the call carrying on. The call
+             * shrinks to the floating window, and the chat screen under this one shows.
+             */
+            @android.webkit.JavascriptInterface
+            fun toChat() = runOnUiThread { floatingCall.enter() }
+
             /** The page says whether the microphone and camera are on, for the floating window's buttons. */
             @android.webkit.JavascriptInterface
             fun sharing(talking: Boolean, camera: Boolean) = runOnUiThread { updateFloatingCall(talking, camera) }

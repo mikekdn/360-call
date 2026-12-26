@@ -31,6 +31,9 @@ server/caddy/README.md
 server/mediamtx/*
 !server/mediamtx/mediamtx.yml.example
 
+# Google's person detector for "Follow movement": fetched by server/get-person-detector.ps1.
+viewer/vendor/
+
 # This installation's own address is in these; each has a ".example" beside it to copy.
 server/caddy/Caddyfile
 .claude/launch.json

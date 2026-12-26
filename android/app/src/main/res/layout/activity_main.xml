@@ -241,7 +241,7 @@
         android:background="@drawable/round_button"
         android:contentDescription="@string/lock_view"
         android:padding="8dp"
-        android:src="@drawable/ic_aim"
+        android:src="@drawable/ic_view_360"
         android:visibility="gone" />
 
     <!-- During a call with the 360 camera: the saved viewpoints, to turn everyone's view to one or save this one. -->
@@ -589,6 +589,25 @@
                     android:textColor="#99FFFFFF" />
             </LinearLayout>
         </ScrollView>
+
+            <!-- On the room's chat screen, over the top of the messages: who else has the room
+                 open, or that nobody has. -->
+            <TextView
+                android:id="@+id/whoHere"
+                android:layout_width="wrap_content"
+                android:layout_height="28dp"
+                android:layout_gravity="top|center_horizontal"
+                android:background="@drawable/pill_input"
+                android:backgroundTint="#E6282E60"
+                android:ellipsize="end"
+                android:gravity="center_vertical"
+                android:maxWidth="260dp"
+                android:paddingStart="12dp"
+                android:paddingEnd="12dp"
+                android:singleLine="true"
+                android:textColor="#FFFFFF"
+                android:textSize="13sp"
+                android:visibility="gone" />
 
             <ImageButton
                 android:id="@+id/chatClose"

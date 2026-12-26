@@ -49,6 +49,11 @@
   body.start #chat { top: 68px; height: auto; }
   body.start #bar, body.start #tiles, body.start #waiting, body.start #chatBtn, body.start #motion,
   body.start #chatClose { display: none !important; }
+  /* In a call, with the room's chat over the whole screen (the back arrow): the call's large
+     picture is a small one floating over the chat. A tap on it goes back to the call. */
+  body.start.incall .large { inset: auto; top: 76px; right: 20px; width: 168px; height: 126px; z-index: 6; border-radius: 16px;
+    box-shadow: 0 6px 20px rgba(0, 0, 0, .55); cursor: pointer; object-fit: cover; }
+  @media (orientation: portrait) { body.start.incall .large { width: 112px; height: 150px; } }
   #startJoin { position: fixed; z-index: 3; top: 12px; right: 12px; display: none; gap: 10px; }
   body.start #startJoin { display: flex; }
   #startJoin .round { width: 44px; height: 44px; background: #31a24c; }
@@ -145,6 +150,9 @@
   body.start.side #corner { left: 228px !important; }
   #callBar { color: #fff; font-size: 14px; font-weight: 600; white-space: nowrap; cursor: pointer; }
   #callBar[hidden] { display: none; }
+  #roomWho { display: none; margin: 0 0 6px 4px; font-size: 12px; font-weight: 600; color: #7fe39a; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #roomWho.alone { color: rgba(255, 255, 255, .6); font-weight: 400; }
+  body.start #roomWho:not([hidden]) { display: block; }
   #typingLine { margin-top: 4px; padding-left: 14px; font-size: 12px; font-style: italic; opacity: .7; }
   #chatLatest { align-self: center; margin-top: 6px; padding: 6px 14px; border: 0; border-radius: 16px; background: #0084ff; color: #fff;
     font: inherit; font-size: 13px; cursor: pointer; }
@@ -273,6 +281,14 @@
   #roomMenu input { flex: none; height: 48px; box-sizing: border-box; font: inherit; font-size: 16px;
     color: #fff; background: rgba(255, 255, 255, .15); border: 0; border-radius: 24px; padding: 0 18px; outline: none; }
   #roomMenu input::placeholder { color: rgba(255, 255, 255, .6); }
+  /* A password field with the eye that shows what was typed, at its right end. */
+  span.secret { position: relative; display: flex; flex: none; margin: 0 !important; opacity: 1 !important; }
+  span.secret input { flex: 1; min-width: 0; width: 100%; padding-right: 48px !important; }
+  span.secret input::-ms-reveal { display: none; }
+  span.secret button.eye { position: absolute; right: 4px; top: 50%; transform: translateY(-50%); width: 40px !important; height: 40px !important;
+    min-width: 0; flex: none; padding: 0 !important; margin: 0 !important; border: 0; border-radius: 50%; background: none !important;
+    display: flex; align-items: center; justify-content: center; cursor: pointer; }
+  span.secret button.eye svg { flex: none; width: 22px !important; height: 22px !important; fill: rgba(255, 255, 255, .8); margin: 0 !important; }
   /* The list of rooms joined before in this browser, behind the back arrow on the start screen:
      the same page as the phone app's, with the plus at the top right to join or create a room. */
   #roomsBack { display: none; }
@@ -506,6 +522,7 @@
     <button id="chatClose" type="button" aria-label="Close the chat" title="Close the chat">
       <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="#fff" stroke-width="2.6" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
   </div>
+  <div id="roomWho" hidden></div>
   <div id="chatLog"></div>
   <button id="chatLatest" type="button" hidden>↓ Latest messages</button>
   <div id="typingLine" hidden></div>
@@ -649,6 +666,7 @@ const canvas = document.getElementById('view');
 // Round buttons, and fading. The pictures are the same ones the phone app's call screen uses.
 // ---------------------------------------------------------------------------------------------
 const ICONS = {
+  gear: 'M19.14 12.94c.04-.3.06-.61.06-.94 0-.32-.02-.64-.07-.94l2.03-1.58c.18-.14.23-.41.12-.61l-1.92-3.32c-.12-.22-.37-.29-.59-.22l-2.39.96c-.5-.38-1.03-.7-1.62-.94l-.36-2.54c-.04-.24-.24-.41-.48-.41h-3.84c-.24 0-.43.17-.47.41l-.36 2.54c-.59.24-1.13.57-1.62.94l-2.39-.96c-.22-.08-.47 0-.59.22L2.74 8.87c-.12.21-.08.47.12.61l2.03 1.58c-.05.3-.09.63-.09.94s.02.64.07.94l-2.03 1.58c-.18.14-.23.41-.12.61l1.92 3.32c.12.22.37.29.59.22l2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54c.05.24.24.41.48.41h3.84c.24 0 .44-.17.47-.41l.36-2.54c.59-.24 1.13-.56 1.62-.94l2.39.96c.22.08.47 0 .59-.22l1.92-3.32c.12-.22.07-.47-.12-.61l-2.01-1.58zM12 15.6c-1.98 0-3.6-1.62-3.6-3.6s1.62-3.6 3.6-3.6 3.6 1.62 3.6 3.6-1.62 3.6-3.6 3.6z',
   back: 'M20 11H7.83l5.59-5.59L12 4l-8 8 8 8 1.41-1.41L7.83 13H20v-2z',
   add: 'M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6v2z',
   moon: 'M12 3c-4.97 0-9 4.03-9 9s4.03 9 9 9 9-4.03 9-9c0-.46-.04-.92-.1-1.36-.98 1.37-2.58 2.26-4.4 2.26-2.98 0-5.4-2.42-5.4-5.4 0-1.81.89-3.42 2.26-4.4-.44-.06-.9-.1-1.36-.1z',
@@ -944,8 +962,11 @@ function draw() {
   gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
   // A snapshot is taken here, straight after drawing, while the picture is still in the canvas.
   if (snapWanted) { const take = snapWanted; snapWanted = null; canvas.toBlob(take, 'image/jpeg', 0.92); }
+  // Likewise a copy of the view for the person detector (see lookForPeople).
+  if (viewWanted) { const take = viewWanted; viewWanted = null; take(looking, w / h); }
 }
 let snapWanted = null;
+let viewWanted = null;
 
 /** Where this screen is looking: the swiped direction, plus where the phone points with motion on. */
 function lookingAt() {
@@ -1746,15 +1767,32 @@ function posterFor(name, place) {
 // where everyone else is. Asked every few seconds while in a call.
 let placeNames = {};
 let othersInCall = 0; // how many other devices are in the call, as the server last counted
+// On the room's chat screen, a line over the messages says who else has the room open (its chat,
+// or the call), or that nobody has. (In a call the tiles show who is there.)
+const roomWho = document.getElementById('roomWho');
+/** "Here now: Ben", "Here now: Ben, Anna +2" or "Only you are here": [others] is a name for each other device in the room. */
+function whoLine(others) {
+  if (!others.length) return 'Only you are here';
+  return `Here now: ${others.slice(0, 3).join(', ')}${others.length > 3 ? ` +${others.length - 3}` : ''}`;
+}
+/** [others] is null when the server did not say. */
+function showWhoHere(others) {
+  roomWho.hidden = !others;
+  if (!others) return;
+  roomWho.textContent = whoLine(others);
+  roomWho.classList.toggle('alone', !others.length);
+  roomWho.title = others.length ? `In this room now: ${others.join(', ')}` : 'Nobody else has this room open.';
+}
 async function followWho() {
   for (;;) {
     try {
       const response = myPlace && myName
-        ? await callFetch(`${chatUrl}?here=${myPlace}&in=${viewerId}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: myName }) })
-        : await callFetch(`${chatUrl}?who=1&in=${viewerId}`);
+        ? await callFetch(`${chatUrl}?here=${myPlace}&in=${viewerId}&as=${encodeURIComponent(myName)}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: myName }) })
+        : await callFetch(`${chatUrl}?who=1&in=${viewerId}&as=${encodeURIComponent(myName || '')}`);
       if (response.ok) {
         const heard = await response.json();
         placeNames = heard.names || {};
+        showWhoHere(heard.around || null);
         // Everyone in the call counts, on whichever device and whether or not they send anything:
         // someone who only watches is still company ("live" counts this page too).
         const others = Math.max(0, (heard.live || 0) - 1);
@@ -1776,9 +1814,12 @@ async function followWho() {
 const callBar = document.getElementById('callBar');
 callBar.addEventListener('click', () => (inCall ? backToCall() : document.getElementById('joinVoice').click()));
 /** Shows the bar: while this page is in the call (and showing the chat), or [live] people are. */
-function showCallBar(live) {
+function showCallBar(live, others = []) {
   callBar.hidden = !(inCall || live);
-  callBar.textContent = inCall ? 'Back to the call' : 'Call in progress';
+  // (Who is in it, when the server says; an older app in the call gives no name.)
+  const named = others.filter((name) => name !== 'Someone');
+  callBar.textContent = inCall ? 'Back to the call'
+    : named.length ? `In the call: ${named.slice(0, 2).join(', ')}${others.length > 2 ? ` +${others.length - 2}` : ''}` : 'Call in progress';
   callBar.parentElement.classList.toggle('live', !callBar.hidden);
   callBar.title = inCall ? 'You are still in the call. Tap to go back to it.'
     : `${live === 1 ? '1 person is' : `${live} people are`} in the call. Tap to join.`;
@@ -1791,6 +1832,15 @@ function leaveToChat() {
   showChat(true);
   placeRooms();
 }
+// (While the call is that small picture, a touch on it does not turn the 360 view: a tap goes back.)
+for (const kind of ['pointerdown', 'mousedown', 'touchstart', 'click']) {
+  document.addEventListener(kind, (event) => {
+    const small = inCall && document.body.classList.contains('start') && event.target.classList && event.target.classList.contains('large');
+    if (!small) return;
+    event.stopPropagation();
+    if (kind === 'click') backToCall();
+  }, true);
+}
 function backToCall() {
   document.body.classList.remove('start', 'side');
   document.documentElement.classList.remove('side');
@@ -1800,18 +1850,27 @@ function backToCall() {
 }
 async function watchForCall() {
   for (;;) {
-    let live = 0;
+    let live = 0, others = [];
     if (!inCall && !document.hidden) {
       try {
-        const answer = await callFetch(`${chatUrl}?who=1`);
-        if (answer.ok) live = (await answer.json()).live || 0;
+        // (Saying "at" tells the server this chat screen is open, so the others see who is here.)
+        const answer = await callFetch(`${chatUrl}?who=1&at=${viewerId}&as=${encodeURIComponent(myName || '')}`);
+        if (answer.ok) {
+          const heard = await answer.json();
+          ({ live = 0, others = [] } = heard);
+          showWhoHere(heard.around || null);
+        }
       } catch (error) { /* asked again shortly */ }
     }
-    showCallBar(live);
+    showCallBar(live, others);
     await new Promise((resolve) => setTimeout(resolve, inCall ? 15000 : 4000));
   }
 }
 setTimeout(watchForCall, 0);
+// (A page that closes or reloads says it has gone, so nobody is shown it for the next few seconds.)
+addEventListener('pagehide', () => {
+  try { callFetch(`${chatUrl}?who=1&out=${viewerId}`, { keepalive: true }).catch(() => {}); } catch (error) { /* forgotten shortly anyway */ }
+});
 
 // The other people in the call: one entry per place (index 0 is unused).
 //   live - someone is sending there    el - their <video>, which also plays their sound
@@ -2563,7 +2622,83 @@ const TRACK_GAP_MS = 1300;      // a pause longer than this and the movement cou
 const TRACK_STILL_BUSY = 0.35;  // the scene shown is still busy while it moves this much of what the new place does
 const TRACK_QUIET_MS = 2000;    // and it must have been quiet this long before the view leaves it
 const tracker = { on: false, timer: 0, glide: 0, last: null, aim: null, handsAt: 0, pen: null, speed: 0, switching: false, arrivedAt: 0, seen: null, busyAt: 0 };
-/** Where most of the movement is between two small pictures: { yaw, pitch }, or null if nothing clear moved. */
+// People, for the tracker: the view is held on a scene only while a person is moving in it.
+// Google's MediaPipe object detector, told to look for people only, does the looking, about
+// once a second, on a small copy of the view as it is drawn; its files are served from this
+// server (viewer/vendor/detector, fetched by server/get-person-detector.ps1). Where they are
+// missing, or a browser cannot run them, the tracker works on and never holds the view for anyone.
+const PEOPLE_EVERY_MS = 1000;
+const PEOPLE_KEPT_MS = 2500; // a person not seen again for this long is forgotten
+const people = { detector: null, loading: null, seen: [], at: 0, timer: 0, pen: null };
+function loadPeople() {
+  people.loading = people.loading || (async () => {
+    try {
+      const vision = await import('./vendor/detector/vision_bundle.mjs');
+      const files = await vision.FilesetResolver.forVisionTasks(new URL('./vendor/detector', location.href).href);
+      people.detector = await vision.ObjectDetector.createFromOptions(files, {
+        baseOptions: { modelAssetPath: new URL('./vendor/detector/efficientdet_lite0.tflite', location.href).href, delegate: 'CPU' },
+        runningMode: 'IMAGE',
+        categoryAllowlist: ['person'],
+        scoreThreshold: 0.4,
+        maxResults: 6,
+      });
+    } catch (error) {
+      console.warn('The person detector could not be started:', error);
+    }
+  })();
+  return people.loading;
+}
+/** Which way a point of the drawn view lies: across and down are 0 to 1 from its top left corner. */
+function directionInView(across, down, looking, aspect) {
+  const tanV = Math.tan((view.fov * Math.PI / 180) / 2);
+  const x = (across * 2 - 1) * tanV * aspect, y = (1 - down * 2) * tanV;
+  // Tipped up by the view's pitch, then turned by its yaw.
+  const up = y * Math.cos(looking.pitch) + Math.sin(looking.pitch);
+  const ahead = Math.cos(looking.pitch) - y * Math.sin(looking.pitch);
+  return { yaw: looking.yaw + Math.atan2(x, ahead), pitch: Math.atan2(up, Math.hypot(x, ahead)) };
+}
+/** The people in a small copy of the view, as places in the 360 picture: the middle of each and how far it reaches. */
+function peopleIn(picture, looking, aspect) {
+  const found = people.detector.detect(picture).detections || [];
+  return found.filter((one) => one.boundingBox).map((one) => {
+    const box = one.boundingBox;
+    const left = box.originX / picture.width, right = (box.originX + box.width) / picture.width;
+    const top = box.originY / picture.height, bottom = (box.originY + box.height) / picture.height;
+    const middle = directionInView((left + right) / 2, (top + bottom) / 2, looking, aspect);
+    const side = directionInView(right, (top + bottom) / 2, looking, aspect);
+    const head = directionInView((left + right) / 2, top, looking, aspect);
+    return { ...middle, wide: Math.abs(side.yaw - middle.yaw), tall: Math.abs(head.pitch - middle.pitch) };
+  });
+}
+function lookForPeople() {
+  if (!people.detector || !has360 || canvas.classList.contains('tile')) return;
+  viewWanted = (looking, aspect) => {
+    try {
+      const across = 480, down = Math.max(2, Math.round(across / aspect));
+      if (!people.pen) people.pen = document.createElement('canvas').getContext('2d', { willReadFrequently: true });
+      if (people.pen.canvas.width !== across || people.pen.canvas.height !== down) Object.assign(people.pen.canvas, { width: across, height: down });
+      people.pen.drawImage(canvas, 0, 0, across, down);
+      const seen = peopleIn(people.pen.canvas, looking, aspect);
+      if (seen.length) { people.seen = seen; people.at = Date.now(); }
+    } catch (error) { /* a view that could not be read; the next look is a second away */ }
+  };
+}
+/** True where the 360 picture, at this yaw and pitch, shows a person lately seen there. */
+function byAPerson(yaw, pitch) {
+  if (Date.now() - people.at > PEOPLE_KEPT_MS) return false;
+  return people.seen.some((person) => {
+    let turn = (yaw - person.yaw) % (2 * Math.PI);
+    if (turn > Math.PI) turn -= 2 * Math.PI;
+    if (turn < -Math.PI) turn += 2 * Math.PI;
+    return Math.abs(turn) < person.wide + 0.1 && Math.abs(pitch - person.pitch) < person.tall + 0.1;
+  });
+}
+
+/**
+ * What moves between two small pictures, or null if nothing clear did: where the movement is in
+ * the scene the view shows now (near) and where the most of it is anywhere else (away), each
+ * { yaw, pitch, weight } or null, and how much of a person moves in the scene shown (here).
+ */
 function whereItMoves(now, last) {
   // Counted in cells of 8 by 8 squares (30 degrees), each square weighed by how much of the real
   // scene it covers: near the top and bottom of a 360 picture the squares are stretched thin.
@@ -2585,46 +2720,52 @@ function whereItMoves(now, last) {
   }
   const share = changed / (TRACK_ACROSS * TRACK_DOWN);
   if (share < TRACK_LEAST || share > TRACK_MOST) return null;
-  // The busiest cell, with a leaning towards what the view already looks at, so that two things
-  // moving at once do not pull the view back and forth.
+  // The busiest cell in the scene the view shows now, and the busiest one anywhere else.
   const looking = lookingAt();
-  let best = -1, bestScore = 0;
+  let bestNear = -1, nearScore = 0, bestAway = -1, awayScore = 0;
   for (let cy = 0; cy < cellsDown; cy++) {
     for (let cx = 0; cx < cellsAcross; cx++) {
       const yaw = ((cx + 0.5) / cellsAcross - 0.5) * 2 * Math.PI;
       let turn = (yaw - looking.yaw) % (2 * Math.PI);
       if (turn > Math.PI) turn -= 2 * Math.PI;
       if (turn < -Math.PI) turn += 2 * Math.PI;
-      const score = cells[cy * cellsAcross + cx] * (Math.abs(turn) < 0.8 ? 1.6 : 1);
-      if (score > bestScore) { bestScore = score; best = cy * cellsAcross + cx; }
+      const score = cells[cy * cellsAcross + cx];
+      if (Math.abs(turn) < 0.8) { if (score > nearScore) { nearScore = score; bestNear = cy * cellsAcross + cx; } }
+      else if (score > awayScore) { awayScore = score; bestAway = cy * cellsAcross + cx; }
     }
   }
-  if (best < 0) return null;
-  // The middle of the movement in and around that cell (the picture joins up left to right).
-  const bx = (best % cellsAcross) * 8 + 4, by = Math.floor(best / cellsAcross) * 8 + 4;
-  let sin = 0, cos = 0, down = 0, total = 0;
-  for (let n = 0; n < moved.length; n += 3) {
-    let dx = Math.abs(moved[n] - bx);
-    dx = Math.min(dx, TRACK_ACROSS - dx);
-    if (dx > 12 || Math.abs(moved[n + 1] - by) > 12) continue;
-    const lon = ((moved[n] + 0.5) / TRACK_ACROSS - 0.5) * 2 * Math.PI;
-    sin += Math.sin(lon) * moved[n + 2];
-    cos += Math.cos(lon) * moved[n + 2];
-    down += moved[n + 1] * moved[n + 2];
-    total += moved[n + 2];
-  }
-  if (!total) return null;
-  // How much is moving in the scene the view shows now, next to how much moves at the place found.
+  // The middle of the movement in and around a cell (the picture joins up left to right).
+  const middle = (best) => {
+    if (best < 0) return null;
+    const bx = (best % cellsAcross) * 8 + 4, by = Math.floor(best / cellsAcross) * 8 + 4;
+    let sin = 0, cos = 0, down = 0, total = 0;
+    for (let n = 0; n < moved.length; n += 3) {
+      let dx = Math.abs(moved[n] - bx);
+      dx = Math.min(dx, TRACK_ACROSS - dx);
+      if (dx > 12 || Math.abs(moved[n + 1] - by) > 12) continue;
+      const lon = ((moved[n] + 0.5) / TRACK_ACROSS - 0.5) * 2 * Math.PI;
+      sin += Math.sin(lon) * moved[n + 2];
+      cos += Math.cos(lon) * moved[n + 2];
+      down += moved[n + 1] * moved[n + 2];
+      total += moved[n + 2];
+    }
+    if (!total) return null;
+    return { yaw: Math.atan2(sin, cos), pitch: clamp((0.5 - (down / total + 0.5) / TRACK_DOWN) * Math.PI, -1, 1), weight: total };
+  };
+  const near = middle(bestNear), away = middle(bestAway);
+  if (!near && !away) return null;
+  // How much a person is moving in the scene the view shows now, next to how much moves at the
+  // place found. (Only people count: a television or a fan in view does not keep the view.)
   let here = 0;
   for (let n = 0; n < moved.length; n += 3) {
-    let turn = (((moved[n] + 0.5) / TRACK_ACROSS - 0.5) * 2 * Math.PI - looking.yaw) % (2 * Math.PI);
+    const yaw = ((moved[n] + 0.5) / TRACK_ACROSS - 0.5) * 2 * Math.PI;
+    const pitch = (0.5 - (moved[n + 1] + 0.5) / TRACK_DOWN) * Math.PI;
+    let turn = (yaw - looking.yaw) % (2 * Math.PI);
     if (turn > Math.PI) turn -= 2 * Math.PI;
     if (turn < -Math.PI) turn += 2 * Math.PI;
-    if (Math.abs(turn) < 0.8 && Math.abs((0.5 - (moved[n + 1] + 0.5) / TRACK_DOWN) * Math.PI - looking.pitch) < 0.8) here += moved[n + 2];
+    if (Math.abs(turn) < 0.8 && Math.abs(pitch - looking.pitch) < 0.8 && byAPerson(yaw, pitch)) here += moved[n + 2];
   }
-  return {
-    yaw: Math.atan2(sin, cos), pitch: clamp((0.5 - (down / total + 0.5) / TRACK_DOWN) * Math.PI, -1, 1), here, there: total,
-  };
+  return { near, away, here };
 }
 function setTracking(on) {
   tracker.on = on;
@@ -2636,7 +2777,11 @@ function setTracking(on) {
   tracker.arrivedAt = 0;
   tracker.seen = null;
   tracker.busyAt = 0;
+  clearInterval(people.timer);
+  people.seen = [];
   if (!on) return;
+  loadPeople();
+  people.timer = setInterval(() => { if (inCall && !document.hidden) lookForPeople(); }, PEOPLE_EVERY_MS);
   if (!tracker.pen) {
     tracker.pen = Object.assign(document.createElement('canvas'), { width: TRACK_ACROSS, height: TRACK_DOWN }).getContext('2d', { willReadFrequently: true });
   }
@@ -2651,39 +2796,44 @@ function setTracking(on) {
     tracker.last = now;
     if (!found) return;
     const looking = lookingAt();
-    let turn = (found.yaw - looking.yaw) % (2 * Math.PI);
-    if (turn > Math.PI) turn -= 2 * Math.PI;
-    if (turn < -Math.PI) turn += 2 * Math.PI;
-    const far = Math.hypot(turn, found.pitch - looking.pitch);
-    // The scene being shown is still busy while a fair part of the movement is in it.
-    if (found.here > 0 && found.here >= found.there * TRACK_STILL_BUSY) tracker.busyAt = Date.now();
-    if (far <= TRACK_NEAR) return;
-    // A turn this big is a change of scene: the scene being shown gets its time first, and a
-    // pan to a new scene is finished before another is thought about. Smaller turns just keep
-    // up with whatever is moving in the scene being shown.
-    if (far > TRACK_SAME_SCENE) {
+    const time = Date.now();
+    const farTo = (place) => {
+      let turn = (place.yaw - looking.yaw) % (2 * Math.PI);
+      if (turn > Math.PI) turn -= 2 * Math.PI;
+      if (turn < -Math.PI) turn += 2 * Math.PI;
+      return Math.hypot(turn, place.pitch - looking.pitch);
+    };
+    const { near, away } = found;
+    // The scene being shown is still busy while a person in it moves a fair part of what moves elsewhere.
+    if (found.here > 0 && (!away || found.here >= away.weight * TRACK_STILL_BUSY)) tracker.busyAt = time;
+    // A pan to a new scene is finished before anything else is thought about.
+    if (tracker.switching) return;
+    if (away && farTo(away) > TRACK_SAME_SCENE) {
       // Short activity gets no attention: the movement has to keep going in about the same
       // place for a while (someone walking past a doorway does not count; someone who comes
       // in and stays does) before the view leaves what it is showing.
-      const time = Date.now();
       const seen = tracker.seen;
-      let apart = seen ? (found.yaw - seen.yaw) % (2 * Math.PI) : 0;
+      let apart = seen ? (away.yaw - seen.yaw) % (2 * Math.PI) : 0;
       if (apart > Math.PI) apart -= 2 * Math.PI;
       if (apart < -Math.PI) apart += 2 * Math.PI;
-      if (seen && time - seen.last < TRACK_GAP_MS && Math.hypot(apart, found.pitch - seen.pitch) < TRACK_SAME_SCENE) {
-        Object.assign(seen, { yaw: found.yaw, pitch: found.pitch, last: time, times: seen.times + 1 });
+      if (seen && time - seen.last < TRACK_GAP_MS && Math.hypot(apart, away.pitch - seen.pitch) < TRACK_SAME_SCENE) {
+        Object.assign(seen, { yaw: away.yaw, pitch: away.pitch, last: time, times: seen.times + 1 });
       } else {
-        tracker.seen = { yaw: found.yaw, pitch: found.pitch, since: time, last: time, times: 1 };
+        tracker.seen = { yaw: away.yaw, pitch: away.pitch, since: time, last: time, times: 1 };
       }
-      if (time - tracker.seen.since < TRACK_LASTING_MS || tracker.seen.times < TRACK_LASTING_TIMES) return;
-      if (tracker.switching || time - tracker.arrivedAt < TRACK_HOLD_MS) return;
-      // And the view stays while the scene it shows is still busy: it leaves only once the
-      // movement there has stopped, or slowed to well under what goes on at the new place.
-      if (time - tracker.busyAt < TRACK_QUIET_MS) return;
-      tracker.switching = true;
-      tracker.seen = null;
+      // The scene being shown gets its time first, and the view stays while a person is still
+      // moving in it: it leaves only once they have stopped, or slowed to well under what goes
+      // on at the new place. (Other movement in view, a television or a fan, does not keep it.)
+      if (time - tracker.seen.since >= TRACK_LASTING_MS && tracker.seen.times >= TRACK_LASTING_TIMES
+          && time - tracker.arrivedAt >= TRACK_HOLD_MS && time - tracker.busyAt >= TRACK_QUIET_MS) {
+        tracker.switching = true;
+        tracker.seen = null;
+        tracker.aim = away;
+        return;
+      }
     }
-    tracker.aim = found;
+    // Smaller turns just keep up with whatever is moving in the scene being shown.
+    if (near && farTo(near) > TRACK_NEAR) tracker.aim = near;
   }, TRACK_EVERY_MS);
   // The turn itself: a pan that starts gently, keeps a steady pace and slows into its place, as
   // a camera on a tripod is turned by hand. Said to the others as any turn is.
@@ -3791,12 +3941,14 @@ function beginCall(share) {
   if (inCall) return;
   inCall = true;
   document.body.classList.add('incall');
-  // (Inside the phone app the chat outside the call is the app's own screen, so no arrow there.)
-  if (!window.X6App) {
+  // The back arrow goes to the room's chat, and the call keeps going as a small picture. (Inside
+  // the phone app the chat is the app's own screen: the app shrinks this call to a floating
+  // window over it. An older app cannot, and gets no arrow.)
+  if (!window.X6App || window.X6App.toChat) {
     const callBack = document.getElementById('callBack');
     paint(callBack, 'back', 'Back to the chat. The call keeps going.');
     callBack.hidden = false;
-    callBack.onclick = leaveToChat;
+    callBack.onclick = window.X6App ? () => window.X6App.toChat() : leaveToChat;
   }
   document.body.classList.remove('start', 'side');
   document.documentElement.classList.remove('side');
@@ -3841,19 +3993,20 @@ endBtn.addEventListener('click', () => {
 
 // Inside the phone app, the lock button stops touches from doing anything (for small children);
 // the app itself shows how to unlock, with the volume buttons.
-if (window.X6App && window.X6App.lock) {
-  const lockBtn = document.getElementById('lock');
-  paint(lockBtn, 'lock', 'Lock the screen');
-  lockBtn.hidden = false;
-  lockBtn.addEventListener('click', () => window.X6App.lock());
-}
 // Also inside the phone app: low-power mode, for a phone left sending for hours (a baby monitor).
 // The app darkens the screen; here the pictures are taken off the page so nothing draws them.
-if (window.X6App && window.X6App.lowPower) {
-  const lowPowerBtn = document.getElementById('lowPower');
-  paint(lowPowerBtn, 'moon', 'Low-power mode: dark screen, the call keeps going');
-  lowPowerBtn.hidden = false;
-  lowPowerBtn.addEventListener('click', () => window.X6App.lowPower());
+// Both are behind one gear button, which opens a small menu.
+if (window.X6App && (window.X6App.lock || window.X6App.lowPower)) {
+  const gearBtn = document.getElementById('lock');
+  paint(gearBtn, 'gear', 'Settings: lock the screen, low-power mode');
+  gearBtn.hidden = false;
+  gearBtn.addEventListener('click', () => showCard({
+    title: 'Settings',
+    buttons: [
+      ...(window.X6App.lock ? [{ label: 'Lock the screen', act: () => { closeCard(); window.X6App.lock(); } }] : []),
+      ...(window.X6App.lowPower ? [{ label: 'Low-power mode', act: () => { closeCard(); window.X6App.lowPower(); } }] : []),
+    ],
+  }));
 }
 
 
@@ -3985,6 +4138,27 @@ const roomMenu = document.getElementById('roomMenu');
  * act(values, say) gets what was typed and a way to show what needs putting right. The card
  * stays open until closeCard() or a tap outside it; Enter presses the main button.
  */
+// A password field hides what is typed; an eye at its right end shows it, and hides it again.
+const EYE = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4.5C7 4.5 2.73 7.61 1 12c1.73 4.39 6 7.5 11 7.5s9.27-3.11 11-7.5c-1.73-4.39-6-7.5-11-7.5zM12 17c-2.76 0-5-2.24-5-5s2.24-5 5-5 5 2.24 5 5-2.24 5-5 5zm0-8c-1.66 0-3 1.34-3 3s1.34 3 3 3 3-1.34 3-3-1.34-3-3-3z"/></svg>';
+const EYE_OFF = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 7c2.76 0 5 2.24 5 5 0 .65-.13 1.26-.36 1.83l2.92 2.92c1.51-1.26 2.7-2.89 3.43-4.75-1.73-4.39-6-7.5-11-7.5-1.4 0-2.74.25-3.98.7l2.16 2.16C10.74 7.13 11.35 7 12 7zM2 4.27l2.28 2.28.46.46C3.08 8.3 1.78 10.02 1 12c1.73 4.39 6 7.5 11 7.5 1.55 0 3.03-.3 4.38-.84l.42.42L19.73 22 21 20.73 3.27 3 2 4.27zM7.53 9.8l1.55 1.55c-.05.21-.08.43-.08.65 0 1.66 1.34 3 3 3 .22 0 .44-.03.65-.08l1.55 1.55c-.67.33-1.41.53-2.2.53-2.76 0-5-2.24-5-5 0-.79.2-1.53.53-2.2zm4.31-.78l3.15 3.15.02-.16c0-1.66-1.34-3-3-3l-.17.01z"/></svg>';
+/** Puts a password field in a holder with its eye, and returns the holder (or the field itself, if it is not a password). */
+function withEye(field) {
+  if (field.type !== 'password') return field;
+  const holder = Object.assign(document.createElement('span'), { className: 'secret' });
+  const eye = Object.assign(document.createElement('button'), { type: 'button', className: 'eye', innerHTML: EYE });
+  eye.setAttribute('aria-label', 'Show the password');
+  eye.addEventListener('click', () => {
+    const show = field.type === 'password';
+    field.type = show ? 'text' : 'password';
+    eye.innerHTML = show ? EYE_OFF : EYE;
+    eye.setAttribute('aria-label', show ? 'Hide the password' : 'Show the password');
+    field.focus();
+  });
+  if (field.parentNode) field.replaceWith(holder);
+  holder.append(field, eye);
+  return holder;
+}
+withEye(document.getElementById('joinPassword'));
 function showCard({ title = '', text = '', inputs = [], buttons = [] }) {
   const make = (tag, props) => Object.assign(document.createElement(tag), props);
   const line = make('span', { textContent: text });
@@ -4001,7 +4175,7 @@ function showCard({ title = '', text = '', inputs = [], buttons = [] }) {
     try { await button.act(boxes.map((box) => box.value.trim()), say); } finally { roomMenu.classList.remove('busy'); }
   };
   roomMenu.replaceChildren(
-    ...(title ? [make('strong', { textContent: title })] : []), line, ...boxes, error,
+    ...(title ? [make('strong', { textContent: title })] : []), line, ...boxes.map(withEye), error,
     ...buttons.map((button) => {
       const made = make('button', { type: 'button', textContent: button.label, className: button.main ? 'main' : '' });
       if (button.like) made.insertAdjacentHTML('afterbegin', likeIcon(button.like));
@@ -4270,7 +4444,7 @@ function askRoom(create) {
     title: create ? 'Create a room' : 'Join a room',
     inputs: [
       { hint: 'Room name', max: 60 },
-      { hint: create ? 'Password (leave empty to have one made)' : 'Room password' },
+      { hint: create ? 'Password (leave empty to have one made)' : 'Room password', type: create ? 'text' : 'password' },
     ],
     buttons: [{ label: 'Cancel', act: closeCard }, { label: create ? 'Create room' : 'Join room', main: true, act: async ([name, password], say) => {
       if (!name) return say('Type the room\'s name.');
@@ -4513,7 +4687,7 @@ function askSignIn() {
   showCard({
     title: 'Sign in',
     inputs: [{ hint: 'Name', max: 30 }, { hint: 'Password', type: 'password', max: 200 }],
-    buttons: [{ label: 'Cancel', act: closeCard }, { label: 'Reset Password', act: askForgot }, { label: 'Sign in', main: true, act: async ([name, password], say) => {
+    buttons: [{ label: 'Cancel', act: closeCard }, { label: 'Forgot', act: askForgot }, { label: 'Sign in', main: true, act: async ([name, password], say) => {
       if (!name || !password) return say('Type your name and password.');
       say('');
       say(signedIn(await askRooms('-', 'signin=1', '', { name, password })));

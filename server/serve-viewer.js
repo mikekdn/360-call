@@ -569,6 +569,8 @@ const PORT = Number(process.argv[2]) || 8080;
 const TYPES = {
   '.html': 'text/html; charset=utf-8',
   '.js': 'text/javascript; charset=utf-8',
+  '.mjs': 'text/javascript; charset=utf-8',
+  '.wasm': 'application/wasm',
   '.css': 'text/css; charset=utf-8',
   '.svg': 'image/svg+xml',
   '.png': 'image/png',
@@ -1040,6 +1042,7 @@ const whoRooms = new Map(); // room -> Map(place -> { name, seen })
 
 const inCalls = new Map(); // room -> Map(caller id -> when last heard)
 const IN_CALL_MS = 12000;
+const inRooms = new Map(); // room -> Map(device id -> { seen, name }): chat screens that are open
 function handleWho(req, roomName, query, reply) {
   if (!whoRooms.has(roomName)) whoRooms.set(roomName, new Map());
   const here = whoRooms.get(roomName);
@@ -1055,16 +1058,31 @@ function handleWho(req, roomName, query, reply) {
     // without it, to show that a call is going on.
     if (!inCalls.has(roomName)) inCalls.set(roomName, new Map());
     const callers = inCalls.get(roomName);
+    // With "as=<name>" they also say who they are, so that everyone can be shown who is in the
+    // room: "others" is the names of the rest of the call, one for each device, for whoever asks.
     const id = tidy(query.get('in'), 60);
-    if (id) callers.set(id, now);
+    if (id) callers.set(id, { seen: now, name: tidy(query.get('as'), 40) || (callers.get(id) || {}).name || '' });
     // "out=<their id>" is said on leaving the call, so that the others' bar goes at once and
     // does not wait for the caller to be forgotten.
     const gone = tidy(query.get('out'), 60);
     if (gone) callers.delete(gone);
-    for (const [caller, seen] of callers) if (now - seen > IN_CALL_MS) callers.delete(caller);
+    for (const [caller, one] of callers) if (now - one.seen > IN_CALL_MS) callers.delete(caller);
     const live = callers.size;
+    const others = [...callers].filter(([caller]) => caller !== id).map(([, one]) => one.name || 'Someone');
     if (!live) inCalls.delete(roomName);
-    reply(200, { names, live });
+    // Who is in the room at all: a chat screen that is open says so with "at=<its id>" (and
+    // "as=<name>"), and everyone in the call counts too. "around" is the names of the rest, one
+    // for each device, for whoever asks.
+    if (!inRooms.has(roomName)) inRooms.set(roomName, new Map());
+    const present = inRooms.get(roomName);
+    const asker = tidy(query.get('at'), 60);
+    if (asker) present.set(asker, { seen: now, name: tidy(query.get('as'), 40) || (present.get(asker) || {}).name || '' });
+    if (gone) present.delete(gone);
+    for (const [one, was] of present) if (now - was.seen > IN_CALL_MS) present.delete(one);
+    const everyone = new Map([...present, ...callers]);
+    const around = [...everyone].filter(([one]) => one !== id && one !== asker).map(([, one]) => one.name || 'Someone');
+    if (!present.size) inRooms.delete(roomName);
+    reply(200, { names, live, others, around });
   };
   if (req.method !== 'POST') return answer();
   const place = Number(query.get('here'));
@@ -2178,7 +2196,8 @@ function answer(req, res) {
     }
     res.writeHead(200, {
       'Content-Type': TYPES[path.extname(file).toLowerCase()] || 'application/octet-stream',
-      'Cache-Control': 'no-store',
+      // (The person detector under /vendor/ is large and never changes: browsers may keep it.)
+      'Cache-Control': urlPath.startsWith('/vendor/') ? 'public, max-age=604800' : 'no-store',
     });
     res.end(req.method === 'HEAD' ? undefined : data);
   });

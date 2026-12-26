@@ -268,7 +268,7 @@ class MainActivity : AppCompatActivity() {
         val text = android.text.InputType.TYPE_CLASS_TEXT
         val keyboard = getSystemService(Context.INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager
         val nameField = dialogField(getString(R.string.room_hint), text or android.text.InputType.TYPE_TEXT_FLAG_CAP_WORDS, 60)
-        val passwordField = dialogField(getString(R.string.rooms_password_hint), text or android.text.InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD)
+        val passwordField = dialogField(getString(R.string.rooms_password_hint), text or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD)
         listOf(nameField, passwordField).forEach { field -> field.setOnClickListener { keyboard.showSoftInput(field, 0) } }
         val error = TextView(this).apply { setTextColor(Color.rgb(0xFF, 0x9C, 0x94)); visibility = View.GONE }
         fun say(problem: String) { error.text = problem; error.visibility = if (problem.isEmpty()) View.GONE else View.VISIBLE }
@@ -461,9 +461,22 @@ class MainActivity : AppCompatActivity() {
     private fun keepAccountRooms(key: String, allowed: org.json.JSONArray?) {
         val rooms = List(allowed?.length() ?: 0) { allowed!!.getJSONObject(it) }
         rooms.forEach { setRoomTitle(it.optString("name"), it.optString("title")) }
-        // (A room already on the list by its own password or link stays as it is.)
-        val others = savedRooms().filter { it.password != key }
+        // (A room already on the list by its own password or link stays as it is. Not so the room
+        // the app starts in, there by the password built into the app and not by anything this
+        // person was given: signed in, the list is the account's.)
+        val others = savedRooms().filter { it.password != key && it.password != BuildConfig.CALL_PASSWORD }
         saveRooms(rooms.map { it.optString("name") }.filter { name -> name.isNotEmpty() && others.none { it.name == name } }.map { SavedRoom(it, key) } + others)
+    }
+
+    /** Signed in, and the room this phone is in has left its list: moves to the first room that is on it. */
+    private fun leaveLostRoom() {
+        if (accountKey().isEmpty() || !outsideCall()) return
+        val current = roomInput.text.toString().trim()
+        val list = savedRooms() + serverRooms
+        if (list.isEmpty() || list.any { it.name == current }) return
+        val wasShowing = roomsShowing
+        enterRoom(list.first())
+        if (wasShowing) showRooms(true)
     }
 
     private fun forgetAccount() {
@@ -477,7 +490,7 @@ class MainActivity : AppCompatActivity() {
         val text = android.text.InputType.TYPE_CLASS_TEXT
         val nameField = dialogField("Name", text, 30)
         val passwordField = dialogField("Password", text or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD, 200)
-        appDialog("Sign in", null, listOf(nameField, passwordField), listOf("Reset Password" to { box: AppDialog -> box.dialog.dismiss(); askForgot() }, "Sign in" to { box: AppDialog ->
+        appDialog("Sign in", null, listOf(nameField, passwordField), listOf("Forgot" to { box: AppDialog -> box.dialog.dismiss(); askForgot() }, "Sign in" to { box: AppDialog ->
             val name = nameField.text.toString().trim()
             val password = passwordField.text.toString()
             if (name.isEmpty() || password.isEmpty()) box.say("Type your name and password.") else box.work {
@@ -495,6 +508,7 @@ class MainActivity : AppCompatActivity() {
         val key = answer.second.optString("key")
         prefs.edit().putString("account_key", key).putString("account_name", answer.second.optString("name")).apply()
         keepAccountRooms(key, answer.second.optJSONArray("rooms"))
+        leaveLostRoom()
         if (roomsShowing) fillRooms()
         if (answer.second.optJSONArray("rooms")?.length() == 0) return "Signed in, but no rooms have been set for this account yet."
         showNote("Signed in as ${answer.second.optString("name")}")
@@ -656,6 +670,28 @@ class MainActivity : AppCompatActivity() {
         this.hint = hint
         inputType = type
         setSingleLine()
+        // A password is hidden as it is typed (making a field one line takes a password field's
+        // dots away: they are put back), and an eye at the field's right end shows it, or hides
+        // it again.
+        if (type and android.text.InputType.TYPE_MASK_VARIATION == android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD) {
+            val dots = android.text.method.PasswordTransformationMethod.getInstance()
+            transformationMethod = dots
+            setCompoundDrawablesRelativeWithIntrinsicBounds(0, 0, R.drawable.ic_eye, 0)
+            @android.annotation.SuppressLint("ClickableViewAccessibility")
+            setOnTouchListener { _, event ->
+                val onEye = if (layoutDirection == View.LAYOUT_DIRECTION_RTL) event.x <= paddingStart + 36 * resources.displayMetrics.density
+                else event.x >= width - paddingEnd - 36 * resources.displayMetrics.density
+                if (!onEye) return@setOnTouchListener false
+                if (event.action == android.view.MotionEvent.ACTION_UP) {
+                    val show = transformationMethod === dots
+                    val at = selectionEnd
+                    transformationMethod = if (show) android.text.method.SingleLineTransformationMethod.getInstance() else dots
+                    setCompoundDrawablesRelativeWithIntrinsicBounds(0, 0, if (show) R.drawable.ic_eye_off else R.drawable.ic_eye, 0)
+                    setSelection(at.coerceIn(0, text.length))
+                }
+                true
+            }
+        }
         // Made with the settings style alone, the field has none of what a text field's usual
         // style gives it; without these it cannot take the focus from a tap, so no keyboard
         // comes up and nothing can be typed.
@@ -733,13 +769,16 @@ class MainActivity : AppCompatActivity() {
             stateListAnimator = null
             minWidth = 0
             minimumWidth = 0
-            setPadding(dp(18), 0, dp(18), 0)
+            // One line always: a label that wrapped made its button sit lower than the others.
+            maxLines = 1
+            ellipsize = android.text.TextUtils.TruncateAt.END
+            setPadding(dp(if (buttons.size > 1 && !stacked) 14 else 18), 0, dp(if (buttons.size > 1 && !stacked) 14 else 18), 0)
             setOnClickListener { onPress() }
         }
         val all = listOf(getString(android.R.string.cancel) to { _: AppDialog -> dialog.dismiss() }) + buttons
         val row = android.widget.LinearLayout(this).apply {
             orientation = if (stacked) android.widget.LinearLayout.VERTICAL else android.widget.LinearLayout.HORIZONTAL
-            gravity = Gravity.END
+            gravity = Gravity.CENTER_VERTICAL
         }
         // Stacked, the box is a menu of choices with no Cancel (a tap outside closes it); in a
         // row, Cancel is on the left and the main button, in green, on the right.
@@ -747,8 +786,11 @@ class MainActivity : AppCompatActivity() {
         ordered.forEach { (label, action) ->
             val main = !stacked && label == all.last().first
             val button = pill(label, main) { if (!box.busy) action(box) }
+            // (In a row, the space between goes before the last button: Cancel and the others
+            // keep to the left, the main button to the right.)
+            if (!stacked && label == ordered.last().first) row.addView(View(this), android.widget.LinearLayout.LayoutParams(0, 1, 1f))
             row.addView(button, if (stacked) android.widget.LinearLayout.LayoutParams(fill, dp(48)).apply { if (row.childCount > 0) topMargin = dp(8) }
-            else android.widget.LinearLayout.LayoutParams(wrap, dp(44)).apply { marginStart = dp(8) })
+            else android.widget.LinearLayout.LayoutParams(wrap, dp(44)).apply { if (row.childCount > 0 && label != ordered.last().first) marginStart = dp(8) })
         }
         card.addView(row, android.widget.LinearLayout.LayoutParams(fill, wrap))
         box.showBusy = { working -> row.alpha = if (working) 0.5f else 1f }
@@ -913,6 +955,7 @@ class MainActivity : AppCompatActivity() {
                 val now = mine.filter { saved -> serverRooms.any { it.name == saved.name } }
                 if (now.size != mine.size) saveRooms(now)
             }
+            leaveLostRoom()
             if (roomsShowing) fillRooms()
             showTopRow()
         }
@@ -994,7 +1037,12 @@ class MainActivity : AppCompatActivity() {
 
     /** Shows the chat the way the moment calls for: filling the screen outside a call, closed when one starts. */
     private fun showForPhase() {
-        val outside = outsideCall()
+        if (outsideCall()) {
+            chatOverCall = false
+            leaveChatOnBack.isEnabled = false
+        }
+        // (In a call, the back arrow puts the chat over the whole screen as well.)
+        val outside = outsideCall() || chatOverCall
         if (outside != chatFillsScreen) {
             chatFillsScreen = outside
             findViewById<View>(R.id.chatClose).visibility = if (outside) View.GONE else View.VISIBLE
@@ -1014,11 +1062,52 @@ class MainActivity : AppCompatActivity() {
                 showChat(false)
             }
         }
-        if (outside) lowPower.leave() // the call is over: nothing left to save power for
-        if (!outside && roomsShowing) showRooms(false)
-        backToRooms.isEnabled = outside && !roomsShowing
+        if (outsideCall()) lowPower.leave() // the call is over: nothing left to save power for
+        if (!outsideCall() && roomsShowing) showRooms(false)
+        backToRooms.isEnabled = outsideCall() && !roomsShowing
         showTopRow()
         applyCallToggles()
+        showCallBar()
+    }
+
+    /** True while, in a call, the room's chat is over the whole screen and the call is a small picture floating over it. */
+    private var chatOverCall = false
+
+    private val leaveChatOnBack = object : androidx.activity.OnBackPressedCallback(false) {
+        override fun handleOnBackPressed() = setChatOverCall(false)
+    }
+
+    /**
+     * In a call: puts the room's chat over the whole screen with the call shrunk to a small
+     * picture that floats over it, or goes back to the call. The call itself carries on.
+     */
+    private fun setChatOverCall(on: Boolean) {
+        if (on == chatOverCall || (on && outsideCall())) return
+        chatOverCall = on
+        leaveChatOnBack.isEnabled = on
+        showForPhase()
+        findViewById<View>(R.id.root).post {
+            arrangeFeeds()
+            showWaiting()
+            if (!on) showControls()
+        }
+    }
+
+    /** How many are in the room's call, as the server last said (asked only while this phone is not in it). */
+    private var callLive = 0
+
+    /**
+     * The green bar at the top right: outside the call, that one is going on in the room (a tap
+     * joins with voice); in the call with the chat over the screen, the way back to the call.
+     */
+    private fun showCallBar() {
+        val bar = findViewById<TextView>(R.id.callBar)
+        val back = chatOverCall && !outsideCall()
+        val show = (back || (callLive > 0 && outsideCall())) && !floating
+        bar.visibility = if (show) View.VISIBLE else View.GONE
+        bar.text = if (back) "Back to the call" else "Call in progress"
+        if (show) bar.contentDescription = if (back) "You are still in the call. Tap to go back to it."
+        else "Call in progress, ${if (callLive == 1) "1 person" else "$callLive people"}. Tap to join."
     }
 
     /**
@@ -1029,8 +1118,14 @@ class MainActivity : AppCompatActivity() {
         roomsShowing -> listOf(settingsButton) // the list of rooms: the settings live there
         // A room's start screen: back to the list, and the room's name (a tap offers to share it).
         outsideCall() -> listOf(backButton, roomTitle)
-        phase == Phase.IN_CALL -> listOf(lockButton, shareButton, aimButton, spotsButton, lowPowerButton)
-        else -> listOf(lockButton, shareButton)
+        // In a call with the room's chat over the whole screen: the room's name (the green bar,
+        // the small picture or Back returns to the call).
+        chatOverCall -> listOf(roomTitle)
+        // In a call the back arrow goes to that chat; the call carries on as a small picture.
+        // (The padlock's menu has the view lock, the viewpoints, following movement, the screen
+        // lock and low-power mode.)
+        phase == Phase.IN_CALL -> listOf(backButton, shareButton, aimButton)
+        else -> listOf(backButton, lockButton, shareButton)
     }
 
     private lateinit var lowPowerButton: ImageButton
@@ -1222,41 +1317,79 @@ class MainActivity : AppCompatActivity() {
             else runCatching { motionTracker.find(frame, viewYaw, viewPitch) }.getOrNull()
                 ?.let { found -> runOnUiThread { lookAtMovement(found) } }
         }
+        peopleJob?.cancel()
+        motionTracker.people = emptyList()
+        if (on) peopleJob = lifecycleScope.launch { lookForPeople() }
+    }
+
+    private var peopleJob: kotlinx.coroutines.Job? = null
+    private var peopleFinder: PeopleFinder? = null
+
+    /**
+     * About once a second, looks for people in this phone's own picture of the view (it shows
+     * what everyone sees) and tells the tracker where they are: the view is held on a scene only
+     * while a person is moving in it.
+     */
+    private suspend fun lookForPeople() {
+        val finder = peopleFinder ?: withContext(Dispatchers.Default) { PeopleFinder(this@MainActivity) }.also { peopleFinder = it }
+        if (!finder.working) return
+        while (true) {
+            delay(1000)
+            if (phase != Phase.IN_CALL || selfFeed.paused || selfFeed.width == 0 || selfFeed.height == 0) continue
+            val across = 480
+            val down = (across * selfFeed.height / selfFeed.width).coerceIn(120, 960)
+            val picture = runCatching { selfFeed.getBitmap(across, down) }.getOrNull() ?: continue
+            val yaw = viewYaw
+            val pitch = viewPitch
+            // (The picture is 90 degrees tall: see LookDrawer.)
+            val seen = withContext(Dispatchers.Default) { runCatching { finder.find(picture, yaw, pitch, 1.0) }.getOrDefault(emptyList()) }
+            picture.recycle()
+            if (seen.isNotEmpty()) {
+                motionTracker.people = seen
+                motionTracker.peopleAt = android.os.SystemClock.elapsedRealtime()
+            }
+        }
     }
 
     private fun lookAtMovement(found: MotionTracker.Found) {
         if (!followingMovement || phase != Phase.IN_CALL) return
-        val yaw = found.yaw
-        val pitch = found.pitch
-        // The scene being shown is still busy while a fair part of the movement is in it.
-        if (found.here > 0 && found.here >= found.there * 0.35) sceneBusyAt = android.os.SystemClock.elapsedRealtime()
-        // Movement close to the middle of the view needs no turn.
-        val far = kotlin.math.hypot(MotionTracker.shortWay(yaw - viewYaw), pitch - viewPitch)
-        if (far < 0.2) return
-        // A turn this big is a change of scene: the scene being shown gets its time first, and a
-        // pan to a new scene is finished before another is thought about. Smaller turns just
-        // keep up with whatever is moving in the scene being shown.
-        if (far > PAN_SAME_SCENE) {
+        val time = android.os.SystemClock.elapsedRealtime()
+        fun farTo(place: MotionTracker.Place) = kotlin.math.hypot(MotionTracker.shortWay(place.yaw - viewYaw), place.pitch - viewPitch)
+        val near = found.near
+        val away = found.away
+        // The scene being shown is still busy while a person in it moves a fair part of what moves elsewhere.
+        if (found.here > 0 && (away == null || found.here >= away.weight * 0.35)) sceneBusyAt = time
+        // A pan to a new scene is finished before anything else is thought about.
+        if (panSwitching) return
+        if (away != null && farTo(away) > PAN_SAME_SCENE) {
             // Short activity gets no attention: the movement has to keep going in about the same
             // place for a while (someone walking past a doorway does not count; someone who
             // comes in and stays does) before the view leaves what it is showing.
-            val time = android.os.SystemClock.elapsedRealtime()
             val seen = lastingMovement
             val same = seen != null && time - seen.last < LASTING_GAP_MS &&
-                kotlin.math.hypot(MotionTracker.shortWay(yaw - seen.yaw), pitch - seen.pitch) < PAN_SAME_SCENE
-            val going = if (same) seen!!.copy(yaw = yaw, pitch = pitch, last = time, times = seen.times + 1)
-            else LastingMovement(yaw, pitch, since = time, last = time, times = 1)
+                kotlin.math.hypot(MotionTracker.shortWay(away.yaw - seen.yaw), away.pitch - seen.pitch) < PAN_SAME_SCENE
+            val going = if (same) seen!!.copy(yaw = away.yaw, pitch = away.pitch, last = time, times = seen.times + 1)
+            else LastingMovement(away.yaw, away.pitch, since = time, last = time, times = 1)
             lastingMovement = going
-            if (time - going.since < LASTING_MS || going.times < LASTING_TIMES) return
-            if (panSwitching || time - panArrivedAt < PAN_HOLD_MS) return
-            // And the view stays while the scene it shows is still busy: it leaves only once the
-            // movement there has stopped, or slowed to well under what goes on at the new place.
-            if (time - sceneBusyAt < SCENE_QUIET_MS) return
-            panSwitching = true
-            lastingMovement = null
+            // The scene being shown gets its time first, and the view stays while a person is
+            // still moving in it: it leaves only once they have stopped, or slowed to well under
+            // what goes on at the new place. (Other movement in view, a television or a fan,
+            // does not keep it.)
+            if (time - going.since >= LASTING_MS && going.times >= LASTING_TIMES &&
+                time - panArrivedAt >= PAN_HOLD_MS && time - sceneBusyAt >= SCENE_QUIET_MS
+            ) {
+                panSwitching = true
+                lastingMovement = null
+                panTo = away.yaw to away.pitch
+                if (panJob?.isActive != true) panJob = lifecycleScope.launch { pan() }
+                return
+            }
         }
-        panTo = yaw to pitch
-        if (panJob?.isActive != true) panJob = lifecycleScope.launch { pan() }
+        // Smaller turns just keep up with whatever is moving in the scene being shown.
+        if (near != null && farTo(near) > 0.2) {
+            panTo = near.yaw to near.pitch
+            if (panJob?.isActive != true) panJob = lifecycleScope.launch { pan() }
+        }
     }
 
     private val PAN_SAME_SCENE = 0.6 // radians: a turn bigger than this is a change of scene
@@ -1355,9 +1488,14 @@ class MainActivity : AppCompatActivity() {
      */
     private fun showViewpoints() {
         lifecycleScope.launch {
-            val heard = askSpots() ?: return@launch showNote("Could not reach the server.")
-            val list = heard.second.optJSONArray("spots")
+            // (Without the server the menu still has the lock and following movement.)
+            val heard = askSpots()
+            val list = heard?.second?.optJSONArray("spots")
             val spots = List(list?.length() ?: 0) { list!!.getJSONObject(it) }
+            val lock = (if (viewLocked) "Unlock the view" else "Lock the view") to { box: AppDialog ->
+                box.dialog.dismiss()
+                setViewLocked(!viewLocked)
+            }
             val go = spots.map { spot ->
                 spot.optString("name") to { box: AppDialog ->
                     box.dialog.dismiss()
@@ -1408,10 +1546,16 @@ class MainActivity : AppCompatActivity() {
                 )
             }
             appDialog(
-                getString(R.string.viewpoints),
-                if (spots.isEmpty()) "None saved yet. Turn the view to a place worth coming back to and save it." else null,
+                "View and screen",
+                when {
+                    heard == null -> "The saved viewpoints could not be fetched: the server did not answer."
+                    spots.isEmpty() -> "No viewpoints saved yet. Turn the view to a place worth coming back to and save it."
+                    else -> null
+                },
                 emptyList(),
-                go + save + (if (spots.isEmpty()) emptyList() else listOf(remove)) + follow,
+                listOf(lock) + go + (if (heard == null) emptyList() else listOf(save)) + (if (spots.isEmpty()) emptyList() else listOf(remove)) + follow +
+                    ("Lock the screen" to { box: AppDialog -> box.dialog.dismiss(); inputLock.lock() }) +
+                    ("Low-power mode" to { box: AppDialog -> box.dialog.dismiss(); lowPower.enter() }),
                 stacked = true,
             )
         }
@@ -1427,7 +1571,7 @@ class MainActivity : AppCompatActivity() {
         if (!locked) unlockAsked = true
         aimButton.backgroundTintList = ColorStateList.valueOf(if (locked) Color.WHITE else COLOR_CONTROL)
         aimButton.imageTintList = ColorStateList.valueOf(if (locked) Color.BLACK else Color.WHITE)
-        aimButton.contentDescription = getString(if (locked) R.string.unlock_view else R.string.lock_view)
+        aimButton.setImageResource(if (locked) R.drawable.ic_view_360_off else R.drawable.ic_view_360)
         render(if (locked) "View locked. Drag your picture to turn everyone's view." else "View unlocked: viewers can turn it again.")
         tellLook.trySend(Unit)
     }
@@ -1504,7 +1648,9 @@ class MainActivity : AppCompatActivity() {
             val names = withContext(Dispatchers.IO) {
                 runCatching {
                     // ("in" tells the server this phone is in the call, for the others' green bar.)
-                    val connection = java.net.URL("${CallAddress.site(server)}/chat/$room?who=1&in=host-${Device.by(this@MainActivity)}")
+                    // ("as" says who this is, for the line on everyone's screen that says who is in the room.)
+                    val me = java.net.URLEncoder.encode(myName.ifBlank { "The camera" }, "UTF-8")
+                    val connection = java.net.URL("${CallAddress.site(server)}/chat/$room?who=1&in=host-${Device.by(this@MainActivity)}&as=$me")
                         .openConnection() as java.net.HttpURLConnection
                     connection.connectTimeout = 5000
                     connection.readTimeout = 5000
@@ -1670,6 +1816,9 @@ class MainActivity : AppCompatActivity() {
     // Where the floating small picture (a call of just two pictures) has been dragged to, and how far it may go.
     private var floatX = 0f
     private var floatY = 0f
+    // Likewise the whole call as a small picture over the full-screen chat.
+    private var miniX = 0f
+    private var miniY = 0f
     private var floatMinX = 0f
     private var floatMaxX = 0f
     private var floatMinY = 0f
@@ -1913,30 +2062,37 @@ class MainActivity : AppCompatActivity() {
         // The green bar over the chat while a call is going on in the room (the server counts
         // who is in it, see handleWho in server/serve-viewer.js). A tap joins with voice.
         val callBar = findViewById<TextView>(R.id.callBar)
-        callBar.setOnClickListener { joinCall(voice = true, video = false) }
+        callBar.setOnClickListener { if (chatOverCall) setChatOverCall(false) else joinCall(voice = true, video = false) }
         lifecycleScope.launch {
             while (true) {
                 var live = 0
+                var around: List<String>? = null
                 val server = serverInput.text.toString().trim()
                 val room = roomInput.text.toString().trim()
                 if (outsideCall() && CallApplication.onScreen && server.matches(Regex("[A-Za-z0-9.-]+")) && room.matches(Regex("[A-Za-z0-9_-]+"))) {
-                    live = withContext(Dispatchers.IO) {
+                    // (Saying "at" tells the server this chat screen is open, so the others see
+                    // who is here; "around" is who else is.)
+                    val me = java.net.URLEncoder.encode(nameInput.text.toString().trim().take(40), "UTF-8")
+                    val heard = withContext(Dispatchers.IO) {
                         runCatching {
-                            val connection = java.net.URL("${CallAddress.site(server)}/chat/$room?who=1").openConnection() as java.net.HttpURLConnection
+                            val connection = java.net.URL("${CallAddress.site(server)}/chat/$room?who=1&at=host-${Device.by(this@MainActivity)}&as=$me").openConnection() as java.net.HttpURLConnection
                             connection.connectTimeout = 5000
                             connection.readTimeout = 5000
                             CallKey.sign(connection)
                             try {
-                                org.json.JSONObject(connection.inputStream.bufferedReader().readText()).optInt("live")
+                                org.json.JSONObject(connection.inputStream.bufferedReader().readText())
                             } finally {
                                 connection.disconnect()
                             }
-                        }.getOrDefault(0)
+                        }.getOrNull()
                     }
+                    live = heard?.optInt("live") ?: 0
+                    around = heard?.optJSONArray("around")?.let { list -> List(list.length()) { list.optString(it) } }
                 }
-                val show = live > 0 && outsideCall()
-                callBar.visibility = if (show) View.VISIBLE else View.GONE
-                if (show) callBar.contentDescription = "Call in progress, ${if (live == 1) "1 person" else "$live people"}. Tap to join."
+                othersHere = around
+                showWhoHere()
+                callLive = live
+                showCallBar()
                 delay(4000)
             }
         }
@@ -2051,6 +2207,7 @@ class MainActivity : AppCompatActivity() {
         chatInput.setOnEditorActionListener { _, _, _ -> sendChat(); true }
         onBackPressedDispatcher.addCallback(this, backToRooms) // first, so the two below come before it
         onBackPressedDispatcher.addCallback(this, closeChatOnBack)
+        onBackPressedDispatcher.addCallback(this, leaveChatOnBack)
         onBackPressedDispatcher.addCallback(this, closeSetupOnBack)
         setupScrim.setOnClickListener { showSetup(false) }
         setupPanel.clipToOutline = true // what scrolls inside the card stays inside its rounded corners
@@ -2079,7 +2236,7 @@ class MainActivity : AppCompatActivity() {
         // The list of rooms. The room and its password are chosen there, not in the settings card.
         backButton.backgroundTintList = ColorStateList.valueOf(COLOR_CONTROL)
         backButton.imageTintList = ColorStateList.valueOf(Color.WHITE)
-        backButton.setOnClickListener { showRooms(true) }
+        backButton.setOnClickListener { if (outsideCall()) showRooms(true) else setChatOverCall(true) }
         // Opened from its icon, the app starts on the list of rooms; with only one room there is
         // nothing to choose, so it starts in that room. (Opened to answer a call, it goes there.)
         if (savedInstanceState == null && intent?.action == Intent.ACTION_MAIN && savedRooms().size != 1) {
@@ -2110,7 +2267,8 @@ class MainActivity : AppCompatActivity() {
         }
         // The room this phone was already in is the first on the list.
         roomInput.text.toString().trim().let { current ->
-            if (current.isNotEmpty() && savedRooms().none { it.name == current }) rememberRoom(current, CallKey.value)
+            // (Not with an account signed in: its list is the rooms the account may open.)
+            if (current.isNotEmpty() && accountKey().isEmpty() && savedRooms().none { it.name == current }) rememberRoom(current, CallKey.value)
         }
 
         controlButtons = listOf(muteButton, videoButton, chatButton, callButton)
@@ -2126,7 +2284,10 @@ class MainActivity : AppCompatActivity() {
         aimButton = findViewById(R.id.aimButton)
         aimButton.backgroundTintList = ColorStateList.valueOf(COLOR_CONTROL)
         aimButton.imageTintList = ColorStateList.valueOf(Color.WHITE)
-        aimButton.setOnClickListener { setViewLocked(!viewLocked) }
+        // One button for the 360 view: its ring is crossed out while the view is locked, and a tap
+        // opens the menu with the lock, the saved viewpoints and following movement.
+        aimButton.contentDescription = "Lock the view or the screen, viewpoints, follow movement, low-power mode"
+        aimButton.setOnClickListener { showViewpoints() }
         spotsButton = findViewById(R.id.spotsButton)
         spotsButton.backgroundTintList = ColorStateList.valueOf(COLOR_CONTROL)
         spotsButton.imageTintList = ColorStateList.valueOf(Color.WHITE)
@@ -3067,6 +3228,25 @@ class MainActivity : AppCompatActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         answerFrom(intent)
+        if (intent.getBooleanExtra("peopleCheck", false)) checkPeopleFinder()
+    }
+
+    /**
+     * A check for whoever builds the app, with no camera needed: starts the person detector, has
+     * it look at an empty picture, and writes what came of it to the log.
+     *     adb shell am start -n app.x6call/.MainActivity --ez peopleCheck true
+     */
+    private fun checkPeopleFinder() {
+        lifecycleScope.launch(Dispatchers.Default) {
+            val result = runCatching {
+                val finder = PeopleFinder(this@MainActivity)
+                val empty = android.graphics.Bitmap.createBitmap(480, 270, android.graphics.Bitmap.Config.ARGB_8888)
+                val started = android.os.SystemClock.elapsedRealtime()
+                val found = finder.find(empty, 0.0, 0.0, 1.0).size
+                "working=${finder.working} people=$found in ${android.os.SystemClock.elapsedRealtime() - started} ms".also { finder.close() }
+            }
+            android.util.Log.i("PeopleFinder", "check: " + (result.getOrNull() ?: "failed: ${result.exceptionOrNull()}"))
+        }
     }
 
     /** Where the call's sound comes out: a card listing what the phone has now. */
@@ -3929,7 +4109,9 @@ class MainActivity : AppCompatActivity() {
             root.post { arrangeFeeds() }
             return
         }
-        val haveSelf = publisher != null
+        // (This phone's picture is for a call: with the camera ready and no call on, the 360
+        // picture is not shown behind the room's chat.)
+        val haveSelf = publisher != null && !outsideCall()
         val showing = buildList<View> {
             if (haveSelf) add(selfFeed)
             remoteFeeds.forEachIndexed { index, feed ->
@@ -3952,8 +4134,51 @@ class MainActivity : AppCompatActivity() {
             tag = null
         }
 
-        // The grid. A tile is square, except the stitched 360 picture, which is a 2:1 strip.
         val density = resources.displayMetrics.density
+        // With the room's chat over the whole screen (the back arrow in a call), the call is its
+        // large picture alone, small and rounded, floating over the chat under the top row. It
+        // can be dragged anywhere; a tap goes back to the call.
+        if (chatOverCall && !floating && !outsideCall()) {
+            for (feed in remoteFeeds + remoteAvatars + selfFeed) {
+                if (feed !== large) feed.visibility = View.GONE
+                feed.clipToOutline = feed === large
+            }
+            val listed = listOf(topBar, findViewById<View>(R.id.lockHint), aimMarker, controlBar, chatPanel, backButton, roomTitle, lockButton, shareButton, aimButton, spotsButton, lowPowerButton, roomsPanel, addRoomButton)
+            listed.forEach { root.bringChildToFront(it) }
+            large?.apply {
+                val upright = root.height >= root.width
+                val wide = this === selfFeed // the 360 view is a wide picture
+                val width = ((if (wide) 176 else if (upright) 112 else 150) * density).toInt()
+                val height = ((if (wide) 110 else if (upright) 150 else 112) * density).toInt()
+                val edge = (12 * density).toInt()
+                val left = root.width - root.paddingLeft - root.paddingRight - width - edge
+                val top = (72 * density).toInt()
+                floatMinX = -left.toFloat()
+                floatMaxX = edge.toFloat()
+                floatMinY = -top.toFloat()
+                floatMaxY = (root.height - root.paddingTop - root.paddingBottom - height - top).toFloat()
+                miniX = miniX.coerceIn(floatMinX, floatMaxX)
+                miniY = miniY.coerceIn(floatMinY, floatMaxY)
+                layoutParams = FrameLayout.LayoutParams(width, height, Gravity.TOP or Gravity.LEFT).apply {
+                    leftMargin = left
+                    topMargin = top
+                }
+                translationX = miniX
+                translationY = miniY
+                outlineProvider = object : android.view.ViewOutlineProvider() {
+                    override fun getOutline(view: View, outline: android.graphics.Outline) =
+                        outline.setRoundRect(0, 0, view.width, view.height, 16 * density)
+                }
+                elevation = 8 * density
+                tag = MINI_FRAME
+                root.bringChildToFront(this)
+            }
+            listOf(setupScrim, settingsButton, setupPanel).forEach { root.bringChildToFront(it) }
+            previewPlaceholder.visibility = View.GONE
+            return
+        }
+
+        // The grid. A tile is square, except the stitched 360 picture, which is a 2:1 strip.
         val rotation = screenRotation()
         val sideways = rotation == android.view.Surface.ROTATION_90 || rotation == android.view.Surface.ROTATION_270
         val tile = (96 * density).toInt()
@@ -4066,8 +4291,9 @@ class MainActivity : AppCompatActivity() {
                 }
                 return@setOnTouchListener true
             }
-            if (view.tag != SMALL_FRAME && view.tag != FLOAT_FRAME) return@setOnTouchListener false
-            val floats = view.tag == FLOAT_FRAME
+            if (view.tag != SMALL_FRAME && view.tag != FLOAT_FRAME && view.tag != MINI_FRAME) return@setOnTouchListener false
+            val mini = view.tag == MINI_FRAME // the whole call, small, over the full-screen chat
+            val floats = view.tag == FLOAT_FRAME || mini
             when (event.actionMasked) {
                 android.view.MotionEvent.ACTION_DOWN -> {
                     downX = event.rawX; downY = event.rawY
@@ -4081,10 +4307,11 @@ class MainActivity : AppCompatActivity() {
                         moved = true
                         if (floats) {
                             // The floating picture goes anywhere, but stays wholly on screen.
-                            floatX = (startX + dx).coerceIn(floatMinX, floatMaxX)
-                            floatY = (startY + dy).coerceIn(floatMinY, floatMaxY)
-                            view.translationX = floatX
-                            view.translationY = floatY
+                            val toX = (startX + dx).coerceIn(floatMinX, floatMaxX)
+                            val toY = (startY + dy).coerceIn(floatMinY, floatMaxY)
+                            if (mini) { miniX = toX; miniY = toY } else { floatX = toX; floatY = toY }
+                            view.translationX = toX
+                            view.translationY = toY
                             return@setOnTouchListener true
                         }
                         // The grid slides along its own length only, and no further than its ends.
@@ -4100,7 +4327,8 @@ class MainActivity : AppCompatActivity() {
                 }
                 android.view.MotionEvent.ACTION_UP -> if (!moved) {
                     // A person shown without a picture has nothing to fill the screen with.
-                    if (view is FeedView) {
+                    if (mini) setChatOverCall(false)
+                    else if (view is FeedView) {
                         chosenLarge = view
                         arrangeFeeds()
                     }
@@ -4201,6 +4429,7 @@ class MainActivity : AppCompatActivity() {
         val closed = floating && !isInPictureInPictureMode &&
             !lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)
         floating = isInPictureInPictureMode
+        if (floating) setChatOverCall(false) // the window over other apps shows the call alone
         if (closed && (phase == Phase.STARTING_CALL || phase == Phase.IN_CALL)) {
             resumeCallWhenReady = false
             endCall("Call ended")
@@ -4299,7 +4528,7 @@ class MainActivity : AppCompatActivity() {
         if (inputLock.locked || (chatPanel.visibility == View.VISIBLE && !chatFillsScreen)) return
         topBar.removeCallbacks(hideControls)
         setControlsHidden(false)
-        val canHide = phase == Phase.IN_CALL && setupPanel.visibility != View.VISIBLE
+        val canHide = phase == Phase.IN_CALL && setupPanel.visibility != View.VISIBLE && !chatOverCall
         if (canHide) topBar.postDelayed(hideControls, CONTROLS_VISIBLE_MS)
     }
 
@@ -4678,10 +4907,12 @@ class MainActivity : AppCompatActivity() {
         // The view lock is for a call with the 360 camera; a new call starts unlocked.
         val inCall = newPhase == Phase.IN_CALL || newPhase == Phase.STARTING_CALL
         if (!inCall && followingMovement) setFollowingMovement(false)
+        arrangeFeeds() // this phone's own picture comes with the call and goes with it
         if (!inCall && viewLocked) {
             viewLocked = false
             aimButton.backgroundTintList = ColorStateList.valueOf(COLOR_CONTROL)
             aimButton.imageTintList = ColorStateList.valueOf(Color.WHITE)
+            aimButton.setImageResource(R.drawable.ic_view_360)
         }
         placeAimMarker()
         showForPhase()
@@ -4694,10 +4925,36 @@ class MainActivity : AppCompatActivity() {
     @Volatile
     private var othersInCall = 0
 
-    /** While a call is up and nobody else has joined, says so over this phone's own picture. */
+    /** A name for each other device in the call, as the server last said; null from a server too old to say. */
+    @Volatile
+    private var othersHere: List<String>? = null
+
+    /**
+     * While a call is up and nobody else has joined, says so over this phone's own picture; and all
+     * through a call, a line under the top buttons says who else is in the room ("With Ben, Anna
+     * +2") or that nobody is ("Only you").
+     */
     private fun showWaiting() {
-        val alone = phase == Phase.IN_CALL && remotePresent.none { it } && othersInCall == 0
+        val alone = phase == Phase.IN_CALL && remotePresent.none { it } && othersInCall == 0 && !chatOverCall
         findViewById<View>(R.id.waitingText).visibility = if (alone) View.VISIBLE else View.GONE
+        showWhoHere()
+    }
+
+    /**
+     * On the room's chat screen, a line over the messages says who else has the room open (its
+     * chat, or the call): "Here now: Ben, Anna +2", or "Only you are here". Not in a call, where
+     * the tiles show who is there.
+     */
+    private fun showWhoHere() {
+        val others = othersHere
+        findViewById<TextView>(R.id.whoHere).apply {
+            visibility = if (outsideCall() && others != null) View.VISIBLE else View.GONE
+            if (others != null) {
+                text = if (others.isEmpty()) "Only you are here"
+                else "Here now: " + others.take(3).joinToString(", ") + (if (others.size > 3) " +${others.size - 3}" else "")
+                alpha = if (others.isEmpty()) 0.75f else 1f
+            }
+        }
     }
 
     private fun render(message: String) {
@@ -4759,6 +5016,7 @@ class MainActivity : AppCompatActivity() {
         )
         const val SMALL_FRAME = "small"
         const val FLOAT_FRAME = "float"
+        const val MINI_FRAME = "mini"
         const val CONTROLS_VISIBLE_MS = 4000L
         const val STATUS_VISIBLE_MS = 6000L
         const val CONTROLS_FADE_MS = 250L

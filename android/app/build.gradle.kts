@@ -44,6 +44,20 @@ android {
     buildFeatures {
         buildConfig = true
     }
+    // (The person detector reads its model straight out of the app's file, so it is stored as it is.)
+    androidResources {
+        noCompress += "tflite"
+        // The web page's folder is packed into the app (see sourceSets below). The model in its
+        // vendor/detector folder is the one the app uses too; the browser's own program for
+        // running it (vision_*) is large and of no use here, so it is left out. (The rest of the
+        // list is the build tools' usual one.)
+        ignoreAssetsPattern = "!.svn:!.git:!.ds_store:!*.scc:.*:<dir>_*:!CVS:!thumbs.db:!picasa.ini:!*~:!vision_*"
+    }
+    // (This one check, from the lifecycle library MediaPipe brings, crashes this version of the
+    // build tools' lint; the app has no LiveData for it to check.)
+    lint {
+        disable += "NullSafeMutableLiveData"
+    }
     buildTypes {
         release {
             // The build friends download. Its code is left whole: Insta360's camera software is
@@ -105,4 +119,13 @@ dependencies {
     implementation("androidx.credentials:credentials:1.3.0")
     implementation("androidx.credentials:credentials-play-services-auth:1.3.0")
     implementation("com.google.android.libraries.identity.googleid:googleid:1.1.1")
+
+    // "Follow movement" holds the view on a scene only while a person is moving in it: Google's
+    // MediaPipe object detector finds people. Its model is viewer/vendor/detector/efficientdet_lite0.tflite,
+    // fetched by server/get-person-detector.ps1; built without it, the app never holds the view.
+    // (Insta360's camera software brings the full protobuf library, which holds everything the
+    // small one MediaPipe asks for does; two copies of the same classes cannot go into one app.)
+    implementation("com.google.mediapipe:tasks-vision:1.5.0") {
+        exclude(group = "com.google.protobuf", module = "protobuf-javalite")
+    }
 }
