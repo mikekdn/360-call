@@ -1,0 +1,5 @@
+{
+  "platforms": ["apple", "android"],
+  "apple": { "modules": ["PanoViewModule"] },
+  "android": { "modules": ["app.x6call.pano.PanoViewModule"] }
+}

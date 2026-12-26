@@ -7,6 +7,7 @@ same room with their phone's own camera, so it is also an ordinary group call wi
 | Folder | What it is |
 | --- | --- |
 | `android/` | The Android app (Kotlin). Sends from an X6 over USB, and is a full call client. |
+| `app/` | One app for Android and iPhone (Expo), being tried beside the other two. `features.md` compares all three. |
 | `viewer/index.html` | The web client, one file. What iPhone and PC users open. |
 | `server/serve-viewer.js` | The server (Node, no dependencies): the page, chat, rooms, and call setup passed on to MediaMTX. |
 | `server/admin.html` | Room management page, answered on the home network only. |

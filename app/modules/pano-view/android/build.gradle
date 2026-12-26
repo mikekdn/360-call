@@ -1,0 +1,37 @@
+plugins {
+  id 'com.android.library'
+  id 'expo-module-gradle-plugin'
+}
+
+group = 'app.x6call.pano'
+version = '1.0.0'
+
+// Google's person detector, for "Follow movement": fetched once as the app is built, and only the
+// very file that was looked at.
+def detector = layout.buildDirectory.dir('detector')
+def fetchDetector = tasks.register('fetchDetector') {
+  def file = detector.map { it.file('efficientdet_lite0.tflite') }
+  outputs.file(file)
+  doLast {
+    def bytes = new URL('https://storage.googleapis.com/mediapipe-models/object_detector/efficientdet_lite0/int8/1/efficientdet_lite0.tflite').bytes
+    def sum = java.security.MessageDigest.getInstance('SHA-256').digest(bytes).encodeHex().toString()
+    if (sum != '0720bf247bd76e6594ea28fa9c6f7c5242be774818997dbbeffc4da460c723bb') throw new GradleException("The person detector is not the file it should be: $sum")
+    file.get().asFile.bytes = bytes
+  }
+}
+
+android {
+  namespace "app.x6call.pano"
+  defaultConfig {
+    versionCode 1
+    versionName "1.0.0"
+  }
+  sourceSets.main.assets.srcDir(detector)
+}
+tasks.named('preBuild') { dependsOn(fetchDetector) }
+
+dependencies {
+  implementation 'com.facebook.react:react-android'
+  implementation project(':react-native-webrtc')
+  implementation 'com.google.mediapipe:tasks-vision:1.5.0'
+}
