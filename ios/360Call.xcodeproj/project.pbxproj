@@ -1,0 +1,636 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 60;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		00615A8CBAB7E9840575520B /* Theme.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9C338FA1AAE906802521F681 /* Theme.swift */; };
+		249386897969468758338E5D /* CallModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 49B7E7A2CBB7EFDFF294C904 /* CallModel.swift */; };
+		2FA8CA1AA81B52BE554A8A00 /* PanoramaShader.swift in Sources */ = {isa = PBXBuildFile; fileRef = C4F72597270EA3275CEB35BB /* PanoramaShader.swift */; };
+		3F8BA7AD0CB5DAA95B425925 /* Attachments.swift in Sources */ = {isa = PBXBuildFile; fileRef = 793FF03B351F6097D8453892 /* Attachments.swift */; };
+		4E776E86560DBE1D56A35DCE /* PeerLink.swift in Sources */ = {isa = PBXBuildFile; fileRef = B8F4C61ECC7FB36CDA7C690F /* PeerLink.swift */; };
+		6B57BF49CC75C5CA1FEC8143 /* FloatingPicture.swift in Sources */ = {isa = PBXBuildFile; fileRef = 94530E8295780562C3330FB6 /* FloatingPicture.swift */; };
+		6CDBB35B5CCD4493CC325E0C /* WebRTC in Frameworks */ = {isa = PBXBuildFile; productRef = 40CE7BC13FB14E84453C2F3F /* WebRTC */; };
+		7842655A065F9BD78DE03882 /* PanoramaView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 57DF1B6001FF337FD0892E3E /* PanoramaView.swift */; };
+		7E9829BC6099036A5B08547B /* Frames.swift in Sources */ = {isa = PBXBuildFile; fileRef = 114AB4CC178CAA40FFC56C77 /* Frames.swift */; };
+		80635485E7BF6E10BD7B594B /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = F11AB4AD407E801490445A01 /* PrivacyInfo.xcprivacy */; };
+		89F4B7DA2D015445F49B6197 /* RoomModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = F8CBFAA2ABDC3F23214B45EE /* RoomModel.swift */; };
+		8B1580563026B83FF848EB5B /* RoomsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7311E0AC1CFEB5E097A44E7B /* RoomsView.swift */; };
+		8B8A7C25BF1EE45C5B042B69 /* MessageMenu.swift in Sources */ = {isa = PBXBuildFile; fileRef = BBA1BA7443D04D29B93D26D6 /* MessageMenu.swift */; };
+		923F74D75FC16AA2723440B0 /* DirectCall.swift in Sources */ = {isa = PBXBuildFile; fileRef = FDFC3BB182558BB30D6125C6 /* DirectCall.swift */; };
+		92E6611CD5C6B6AB218A2570 /* ChatView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0F88C4F8546AB1EF4979B1A8 /* ChatView.swift */; };
+		947594B79A8A7F50B8505C10 /* Tour.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5302D2D596F4A8BDB9F25771 /* Tour.swift */; };
+		950951342E964AAE6C0C59D4 /* AppModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = E9FCF4623BDCD38C7C5E7598 /* AppModel.swift */; };
+		9C97ABC7AC722CA164D5215C /* Keychain.swift in Sources */ = {isa = PBXBuildFile; fileRef = 53432654C1E7CC28FCAE4202 /* Keychain.swift */; };
+		A9399263FE959B53FD32103E /* CallCore in Frameworks */ = {isa = PBXBuildFile; productRef = 36EC146207F2B83078206140 /* CallCore */; };
+		B1AD295FAC1A598AA74DADE0 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 297ABD13C561CA6192B9CD2F /* Assets.xcassets */; };
+		B37C91B8FA8B943FB224D929 /* ChatBox.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9E9E6E1E022FBBAA6140C34B /* ChatBox.swift */; };
+		B56865FECA80B23F4822B859 /* App360Call.swift in Sources */ = {isa = PBXBuildFile; fileRef = DAB3F576CC6DFA139C0B0232 /* App360Call.swift */; };
+		C969EAD4C75439D0FFB62C3A /* Icons.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5D59812548D42B5811A66555 /* Icons.swift */; };
+		C99F6167719CF4E8FAD11AB4 /* Card.swift in Sources */ = {isa = PBXBuildFile; fileRef = 60F0A67F3A93B1EB89625613 /* Card.swift */; };
+		DC2D5F11BECB6E42E1D8981E /* Sounds.swift in Sources */ = {isa = PBXBuildFile; fileRef = B8D0412AD6E1A175571D82EE /* Sounds.swift */; };
+		E06AB76C0640886089224E51 /* CameraSource.swift in Sources */ = {isa = PBXBuildFile; fileRef = AEF2B078DCE7C3BAEB52F105 /* CameraSource.swift */; };
+		EAD34D928540CD9AE605A931 /* Notices.swift in Sources */ = {isa = PBXBuildFile; fileRef = EC42110EB177E478AC8239A3 /* Notices.swift */; };
+		F70A8A32EF5F7AACBDF6F933 /* RoomView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C38A0B96FDE05859AA092CF3 /* RoomView.swift */; };
+		FE0BF832B13DB1501BE99206 /* CallView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6255E152460400EF598EFBDB /* CallView.swift */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXContainerItemProxy section */
+		F2FCC7B745E8FF35AFA23D87 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 5CC31D4343F7C0E0274AD0B4 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 75589285C469F2404549176B;
+			remoteInfo = 360Call;
+		};
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXFileReference section */
+		0F88C4F8546AB1EF4979B1A8 /* ChatView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ChatView.swift; sourceTree = "<group>"; };
+		114AB4CC178CAA40FFC56C77 /* Frames.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = Frames.swift; sourceTree = "<group>"; };
+		25C94997109E52E18E6DC22C /* Foundation.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Foundation.framework; path = Platforms/iPhoneOS.platform/Developer/SDKs/iPhoneOS26.0.sdk/System/Library/Frameworks/Foundation.framework; sourceTree = DEVELOPER_DIR; };
+		297ABD13C561CA6192B9CD2F /* Assets.xcassets */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		4040E342390F31BEDA36C214 /* README.md */ = {isa = PBXFileReference; includeInIndex = 1; path = README.md; sourceTree = "<group>"; };
+		49B7E7A2CBB7EFDFF294C904 /* CallModel.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = CallModel.swift; sourceTree = "<group>"; };
+		5302D2D596F4A8BDB9F25771 /* Tour.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = Tour.swift; sourceTree = "<group>"; };
+		53432654C1E7CC28FCAE4202 /* Keychain.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = Keychain.swift; sourceTree = "<group>"; };
+		57DF1B6001FF337FD0892E3E /* PanoramaView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = PanoramaView.swift; sourceTree = "<group>"; };
+		5C6C47AF10277607DAFB2B99 /* Tour.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = Tour.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		5D59812548D42B5811A66555 /* Icons.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = Icons.swift; sourceTree = "<group>"; };
+		60F0A67F3A93B1EB89625613 /* Card.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = Card.swift; sourceTree = "<group>"; };
+		6255E152460400EF598EFBDB /* CallView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = CallView.swift; sourceTree = "<group>"; };
+		7311E0AC1CFEB5E097A44E7B /* RoomsView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = RoomsView.swift; sourceTree = "<group>"; };
+		793FF03B351F6097D8453892 /* Attachments.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = Attachments.swift; sourceTree = "<group>"; };
+		8AFA63EC70BA70274AACE129 /* 360Call.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = 360Call.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		94530E8295780562C3330FB6 /* FloatingPicture.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = FloatingPicture.swift; sourceTree = "<group>"; };
+		9C338FA1AAE906802521F681 /* Theme.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = Theme.swift; sourceTree = "<group>"; };
+		9E9E6E1E022FBBAA6140C34B /* ChatBox.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ChatBox.swift; sourceTree = "<group>"; };
+		AEF2B078DCE7C3BAEB52F105 /* CameraSource.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = CameraSource.swift; sourceTree = "<group>"; };
+		B8D0412AD6E1A175571D82EE /* Sounds.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = Sounds.swift; sourceTree = "<group>"; };
+		B8F4C61ECC7FB36CDA7C690F /* PeerLink.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = PeerLink.swift; sourceTree = "<group>"; };
+		BBA1BA7443D04D29B93D26D6 /* MessageMenu.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = MessageMenu.swift; sourceTree = "<group>"; };
+		C38A0B96FDE05859AA092CF3 /* RoomView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = RoomView.swift; sourceTree = "<group>"; };
+		C4F72597270EA3275CEB35BB /* PanoramaShader.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = PanoramaShader.swift; sourceTree = "<group>"; };
+		DAB3F576CC6DFA139C0B0232 /* App360Call.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = App360Call.swift; sourceTree = "<group>"; };
+		E4929A965F1273078A974101 /* Info.plist */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		E9FCF4623BDCD38C7C5E7598 /* AppModel.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = AppModel.swift; sourceTree = "<group>"; };
+		EC42110EB177E478AC8239A3 /* Notices.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = Notices.swift; sourceTree = "<group>"; };
+		F11AB4AD407E801490445A01 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; includeInIndex = 1; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
+		F8CBFAA2ABDC3F23214B45EE /* RoomModel.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = RoomModel.swift; sourceTree = "<group>"; };
+		FDFC3BB182558BB30D6125C6 /* DirectCall.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = DirectCall.swift; sourceTree = "<group>"; };
+/* End PBXFileReference section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		336E5BD2037AA9BB00E7812A /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		6ACD2B0AA5D9B985845B8982 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				A9399263FE959B53FD32103E /* CallCore in Frameworks */,
+				6CDBB35B5CCD4493CC325E0C /* WebRTC in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		0C9F2DADFC9F20B8D21ACAAD /* App */ = {
+			isa = PBXGroup;
+			children = (
+				DAB3F576CC6DFA139C0B0232 /* App360Call.swift */,
+				297ABD13C561CA6192B9CD2F /* Assets.xcassets */,
+				654A4A0C3C52C22100050262 /* Call */,
+				DD1D6C982B7F2A27F6AE2C1A /* Chat */,
+				E4929A965F1273078A974101 /* Info.plist */,
+				D4EC2E762EF41C346990406B /* Model */,
+				F11AB4AD407E801490445A01 /* PrivacyInfo.xcprivacy */,
+				B6B220734029F42895946495 /* Rooms */,
+				D3FB2CB6851F43A703782823 /* Shared */,
+			);
+			name = App;
+			path = App;
+			sourceTree = "<group>";
+		};
+		0CBF4576A6418CD993E15DCE /* UITests */ = {
+			isa = PBXGroup;
+			children = (
+				5302D2D596F4A8BDB9F25771 /* Tour.swift */,
+			);
+			name = UITests;
+			path = UITests;
+			sourceTree = "<group>";
+		};
+		654A4A0C3C52C22100050262 /* Call */ = {
+			isa = PBXGroup;
+			children = (
+				49B7E7A2CBB7EFDFF294C904 /* CallModel.swift */,
+				6255E152460400EF598EFBDB /* CallView.swift */,
+				AEF2B078DCE7C3BAEB52F105 /* CameraSource.swift */,
+				FDFC3BB182558BB30D6125C6 /* DirectCall.swift */,
+				94530E8295780562C3330FB6 /* FloatingPicture.swift */,
+				114AB4CC178CAA40FFC56C77 /* Frames.swift */,
+				C4F72597270EA3275CEB35BB /* PanoramaShader.swift */,
+				57DF1B6001FF337FD0892E3E /* PanoramaView.swift */,
+				B8F4C61ECC7FB36CDA7C690F /* PeerLink.swift */,
+			);
+			name = Call;
+			path = Call;
+			sourceTree = "<group>";
+		};
+		93E80D1E9DD1161E3170BEC3 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				8AFA63EC70BA70274AACE129 /* 360Call.app */,
+				5C6C47AF10277607DAFB2B99 /* Tour.xctest */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+		B6B220734029F42895946495 /* Rooms */ = {
+			isa = PBXGroup;
+			children = (
+				C38A0B96FDE05859AA092CF3 /* RoomView.swift */,
+				7311E0AC1CFEB5E097A44E7B /* RoomsView.swift */,
+			);
+			name = Rooms;
+			path = Rooms;
+			sourceTree = "<group>";
+		};
+		C334E9C188EDDD7CCFCFF3B4 = {
+			isa = PBXGroup;
+			children = (
+				93E80D1E9DD1161E3170BEC3 /* Products */,
+				0C9F2DADFC9F20B8D21ACAAD /* App */,
+				4040E342390F31BEDA36C214 /* README.md */,
+				0CBF4576A6418CD993E15DCE /* UITests */,
+			);
+			indentWidth = 4;
+			sourceTree = "<group>";
+		};
+		D3FB2CB6851F43A703782823 /* Shared */ = {
+			isa = PBXGroup;
+			children = (
+				60F0A67F3A93B1EB89625613 /* Card.swift */,
+				5D59812548D42B5811A66555 /* Icons.swift */,
+				53432654C1E7CC28FCAE4202 /* Keychain.swift */,
+				9C338FA1AAE906802521F681 /* Theme.swift */,
+			);
+			name = Shared;
+			path = Shared;
+			sourceTree = "<group>";
+		};
+		D4EC2E762EF41C346990406B /* Model */ = {
+			isa = PBXGroup;
+			children = (
+				E9FCF4623BDCD38C7C5E7598 /* AppModel.swift */,
+				EC42110EB177E478AC8239A3 /* Notices.swift */,
+				F8CBFAA2ABDC3F23214B45EE /* RoomModel.swift */,
+				B8D0412AD6E1A175571D82EE /* Sounds.swift */,
+			);
+			name = Model;
+			path = Model;
+			sourceTree = "<group>";
+		};
+		DD1D6C982B7F2A27F6AE2C1A /* Chat */ = {
+			isa = PBXGroup;
+			children = (
+				793FF03B351F6097D8453892 /* Attachments.swift */,
+				9E9E6E1E022FBBAA6140C34B /* ChatBox.swift */,
+				0F88C4F8546AB1EF4979B1A8 /* ChatView.swift */,
+				BBA1BA7443D04D29B93D26D6 /* MessageMenu.swift */,
+			);
+			name = Chat;
+			path = Chat;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		75589285C469F2404549176B /* 360Call */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 331F241F905BADC5909C9302 /* Build configuration list for PBXNativeTarget "360Call" */;
+			buildPhases = (
+				386540EDE9FD5954F936E4B6 /* Sources */,
+				6ACD2B0AA5D9B985845B8982 /* Frameworks */,
+				A58838DE640F3EE4914B17FC /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = 360Call;
+			packageProductDependencies = (
+				36EC146207F2B83078206140 /* CallCore */,
+				40CE7BC13FB14E84453C2F3F /* WebRTC */,
+			);
+			productName = 360Call;
+			productReference = 8AFA63EC70BA70274AACE129 /* 360Call.app */;
+			productType = "com.apple.product-type.application";
+		};
+		F5910977BD553552699F734A /* Tour */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = EEBF7CA1C2BACA5B1E4503A2 /* Build configuration list for PBXNativeTarget "Tour" */;
+			buildPhases = (
+				95332807F1B93A4B084CE863 /* Sources */,
+				336E5BD2037AA9BB00E7812A /* Frameworks */,
+				345B0818FEBEA00A8A5C2A3C /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				5EADACAEB702D9A77E3DF60F /* PBXTargetDependency */,
+			);
+			name = Tour;
+			productName = Tour;
+			productReference = 5C6C47AF10277607DAFB2B99 /* Tour.xctest */;
+			productType = "com.apple.product-type.bundle.ui-testing";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		5CC31D4343F7C0E0274AD0B4 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				LastSwiftUpdateCheck = 1600;
+				LastUpgradeCheck = 1600;
+			};
+			buildConfigurationList = E4DB8185D244039E0A2BA47D /* Build configuration list for PBXProject "360Call" */;
+			compatibilityVersion = "Xcode 15.0";
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				en,
+				Base,
+			);
+			mainGroup = C334E9C188EDDD7CCFCFF3B4;
+			minimizedProjectReferenceProxies = 0;
+			packageReferences = (
+				FA35AA77E32E2E277FD41879 /* XCLocalSwiftPackageReference "CallCore" */,
+				5017181E150CE6E60162224A /* XCRemoteSwiftPackageReference "WebRTC" */,
+			);
+			preferredProjectObjectVersion = 100;
+			productRefGroup = 93E80D1E9DD1161E3170BEC3 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				75589285C469F2404549176B /* 360Call */,
+				F5910977BD553552699F734A /* Tour */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		345B0818FEBEA00A8A5C2A3C /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		A58838DE640F3EE4914B17FC /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				B1AD295FAC1A598AA74DADE0 /* Assets.xcassets in Resources */,
+				80635485E7BF6E10BD7B594B /* PrivacyInfo.xcprivacy in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		386540EDE9FD5954F936E4B6 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				B56865FECA80B23F4822B859 /* App360Call.swift in Sources */,
+				249386897969468758338E5D /* CallModel.swift in Sources */,
+				FE0BF832B13DB1501BE99206 /* CallView.swift in Sources */,
+				E06AB76C0640886089224E51 /* CameraSource.swift in Sources */,
+				923F74D75FC16AA2723440B0 /* DirectCall.swift in Sources */,
+				6B57BF49CC75C5CA1FEC8143 /* FloatingPicture.swift in Sources */,
+				7E9829BC6099036A5B08547B /* Frames.swift in Sources */,
+				2FA8CA1AA81B52BE554A8A00 /* PanoramaShader.swift in Sources */,
+				7842655A065F9BD78DE03882 /* PanoramaView.swift in Sources */,
+				4E776E86560DBE1D56A35DCE /* PeerLink.swift in Sources */,
+				3F8BA7AD0CB5DAA95B425925 /* Attachments.swift in Sources */,
+				B37C91B8FA8B943FB224D929 /* ChatBox.swift in Sources */,
+				92E6611CD5C6B6AB218A2570 /* ChatView.swift in Sources */,
+				8B8A7C25BF1EE45C5B042B69 /* MessageMenu.swift in Sources */,
+				950951342E964AAE6C0C59D4 /* AppModel.swift in Sources */,
+				EAD34D928540CD9AE605A931 /* Notices.swift in Sources */,
+				89F4B7DA2D015445F49B6197 /* RoomModel.swift in Sources */,
+				DC2D5F11BECB6E42E1D8981E /* Sounds.swift in Sources */,
+				F70A8A32EF5F7AACBDF6F933 /* RoomView.swift in Sources */,
+				8B1580563026B83FF848EB5B /* RoomsView.swift in Sources */,
+				C99F6167719CF4E8FAD11AB4 /* Card.swift in Sources */,
+				C969EAD4C75439D0FFB62C3A /* Icons.swift in Sources */,
+				9C97ABC7AC722CA164D5215C /* Keychain.swift in Sources */,
+				00615A8CBAB7E9840575520B /* Theme.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		95332807F1B93A4B084CE863 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				947594B79A8A7F50B8505C10 /* Tour.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		5EADACAEB702D9A77E3DF60F /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			name = 360Call;
+			target = 75589285C469F2404549176B /* 360Call */;
+			targetProxy = F2FCC7B745E8FF35AFA23D87 /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
+
+/* Begin XCBuildConfiguration section */
+		0D593DD404855694B5E7A87E /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				ENABLE_NS_ASSERTIONS = NO;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_USER_SCRIPT_SANDBOXING = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				LOCALIZATION_PREFERS_STRING_CATALOGS = YES;
+				MTL_ENABLE_DEBUG_INFO = NO;
+				MTL_FAST_MATH = YES;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				SWIFT_VERSION = 5.0;
+			};
+			name = Release;
+		};
+		3A4202C75C65085381A6EEDE /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CLANG_ENABLE_OBJC_WEAK = NO;
+				CODE_SIGN_STYLE = Automatic;
+				GENERATE_INFOPLIST_FILE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				PRODUCT_BUNDLE_IDENTIFIER = app.x6call.iphone.tour;
+				PRODUCT_NAME = Tour;
+				SDKROOT = iphoneos;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_TARGET_NAME = 360Call;
+				VALIDATE_PRODUCT = YES;
+			};
+			name = Release;
+		};
+		451F4478764606DDC6811BB5 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CLANG_ENABLE_OBJC_WEAK = NO;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = "";
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = App/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = app.x6call.iphone;
+				PRODUCT_MODULE_NAME = CallApp;
+				PRODUCT_NAME = 360Call;
+				SDKROOT = iphoneos;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SUPPORTS_MACCATALYST = NO;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				VALIDATE_PRODUCT = YES;
+			};
+			name = Release;
+		};
+		65DCCFBDB4BC22C84DC720B2 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_TESTABILITY = YES;
+				ENABLE_USER_SCRIPT_SANDBOXING = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_DYNAMIC_NO_PIC = NO;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_OPTIMIZATION_LEVEL = 0;
+				GCC_PREPROCESSOR_DEFINITIONS = (
+					"DEBUG=1",
+					"$(inherited)",
+				);
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				LOCALIZATION_PREFERS_STRING_CATALOGS = YES;
+				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
+				MTL_FAST_MATH = YES;
+				ONLY_ACTIVE_ARCH = YES;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_VERSION = 5.0;
+			};
+			name = Debug;
+		};
+		966A815905959B9F68B8579C /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CLANG_ENABLE_OBJC_WEAK = NO;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = "";
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = App/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = app.x6call.iphone;
+				PRODUCT_MODULE_NAME = CallApp;
+				PRODUCT_NAME = 360Call;
+				SDKROOT = iphoneos;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SUPPORTS_MACCATALYST = NO;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		BC7D6E526BD9B88DFEA35E81 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CLANG_ENABLE_OBJC_WEAK = NO;
+				CODE_SIGN_STYLE = Automatic;
+				GENERATE_INFOPLIST_FILE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				PRODUCT_BUNDLE_IDENTIFIER = app.x6call.iphone.tour;
+				PRODUCT_NAME = Tour;
+				SDKROOT = iphoneos;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_TARGET_NAME = 360Call;
+			};
+			name = Debug;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		331F241F905BADC5909C9302 /* Build configuration list for PBXNativeTarget "360Call" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				451F4478764606DDC6811BB5 /* Release */,
+				966A815905959B9F68B8579C /* Debug */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		E4DB8185D244039E0A2BA47D /* Build configuration list for PBXProject "360Call" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				65DCCFBDB4BC22C84DC720B2 /* Debug */,
+				0D593DD404855694B5E7A87E /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		EEBF7CA1C2BACA5B1E4503A2 /* Build configuration list for PBXNativeTarget "Tour" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				3A4202C75C65085381A6EEDE /* Release */,
+				BC7D6E526BD9B88DFEA35E81 /* Debug */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+/* End XCConfigurationList section */
+
+/* Begin XCLocalSwiftPackageReference section */
+		FA35AA77E32E2E277FD41879 /* XCLocalSwiftPackageReference "CallCore" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = CallCore;
+		};
+/* End XCLocalSwiftPackageReference section */
+
+/* Begin XCRemoteSwiftPackageReference section */
+		5017181E150CE6E60162224A /* XCRemoteSwiftPackageReference "WebRTC" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/stasel/WebRTC.git";
+			requirement = {
+				kind = exactVersion;
+				version = 159.0.0;
+			};
+		};
+/* End XCRemoteSwiftPackageReference section */
+
+/* Begin XCSwiftPackageProductDependency section */
+		36EC146207F2B83078206140 /* CallCore */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = CallCore;
+		};
+		40CE7BC13FB14E84453C2F3F /* WebRTC */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 5017181E150CE6E60162224A /* XCRemoteSwiftPackageReference "WebRTC" */;
+			productName = WebRTC;
+		};
+/* End XCSwiftPackageProductDependency section */
+	};
+	rootObject = 5CC31D4343F7C0E0274AD0B4 /* Project object */;
+}
