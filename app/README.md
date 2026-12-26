@@ -36,6 +36,10 @@ made here is signed with Expo's public test key, so it is for trying out only.
 
 `src/call/sender360.ts` sends the whole 360 picture and the sharp part of it from any camera that its
 `Camera360` describes; `SharpCut` in `modules/pano-view` cuts the sharp part. What speaks to an
-Insta360 X6 itself is a module of its own, `modules/x6-camera`: by cable on Android, over the camera's
-Wi-Fi on an iPhone. It needs Insta360's own files (and, on Android, the login they give a developer),
-so it is kept out of this public repository and put in place only for the builds that have those.
+Insta360 X6 itself needs Insta360's own files (and, on Android, the login they give a developer), so it
+is kept out of this public repository:
+
+- **Android, by cable:** a module of its own, `modules/x6-camera`, put in place only for the builds
+  that have those files.
+- **iPhone, over the camera's Wi-Fi:** a framework, `Camera360Part.framework`, put into the finished
+  app when it is signed. `modules/pano-view/ios/Camera360.swift` says what it has to offer.

@@ -14,7 +14,8 @@ import { webrtc } from './webrtc';
 /**
  * A 360 camera linked with this phone: by cable on Android, over the camera's Wi-Fi on an iPhone.
  * The part that speaks to the camera needs its maker's own software and is added when the app is
- * built (modules/x6-camera); without it there is no such camera here.
+ * built (Android: modules/x6-camera) or signed (iPhone: Camera360Part.framework, see
+ * modules/pano-view/ios/Camera360.swift); without it there is no such camera here.
  */
 export type Camera360 = {
   /** How the camera is linked, in words for someone about to do it. */

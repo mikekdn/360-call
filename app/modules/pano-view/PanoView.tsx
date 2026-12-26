@@ -86,25 +86,26 @@ const sharpCut: SharpCut = {
   stop() { native.stopSharp(); sharp.drop(); },
 };
 
-/** The part that speaks to an Insta360 X6, where this build has it (see src/call/sender360.ts). */
+/** The part that speaks to a 360 camera, where this app has one (see src/call/sender360.ts). */
 declare class CameraModule extends NativeModule<{ onStep(by: { words: string }): void; onOver(by: { why: string }): void }> {
-  how: string;
+  /** Null: an iPhone app that was given no such part. */
+  how: string | null;
   start(width: number, height: number): Promise<OwnTrack>;
   /** Answers once the camera's software no longer draws. */
   stop(): Promise<void>;
 }
-const x6 = requireOptionalNativeModule<CameraModule>('X6Camera');
+const linked = requireOptionalNativeModule<CameraModule>('Camera360');
 const whole = holder();
 let hearing: { remove(): void }[] = [];
-const camera360: Camera360 | null = x6 && {
-  how: x6.how,
+const camera360: Camera360 | null = linked?.how ? {
+  how: linked.how,
   async start({ width, height }, step, over) {
     hearing.forEach((one) => one.remove());
-    hearing = [x6.addListener('onStep', ({ words }) => step(words)), x6.addListener('onOver', ({ why }) => over(why))];
-    return whole.hold(own(await x6.start(width, height)));
+    hearing = [linked.addListener('onStep', ({ words }) => step(words)), linked.addListener('onOver', ({ why }) => over(why))];
+    return whole.hold(own(await linked.start(width, height)));
   },
-  stop() { hearing.forEach((one) => one.remove()); hearing = []; whole.drop(x6.stop()); },
-};
+  stop() { hearing.forEach((one) => one.remove()); hearing = []; whole.drop(linked.stop()); },
+} : null;
 
 export const phone: Phone = {
   camera360,
