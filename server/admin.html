@@ -663,7 +663,7 @@ function kitCard(state) {
       element('span', { className: 'grow dim', textContent: 'A private page with the files below.' }), makeLink));
   }
 
-  const names = { brief: 'The brief', page: 'The call page', server: 'The server' };
+  const names = { brief: 'The brief', features: 'The newer 360 features', page: 'The call page', server: 'The server' };
   const files = element('div', { className: 'row' }, element('span', { className: 'label', textContent: 'Files to send' }));
   for (const name of kit.files || []) {
     const get = element('button', { type: 'button', textContent: names[name] || name, title: `Download ${names[name] || name}` });

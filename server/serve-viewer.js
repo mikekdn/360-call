@@ -1847,6 +1847,7 @@ async function adminState(asker = '') { // asker: the hash of the asking admin's
 const KIT_FILE = path.join(__dirname, 'dev-kit.json');
 const KIT_FILES = {
   brief: { file: path.join(__dirname, '..', 'IOS-APP-BRIEF.md'), name: 'IOS-APP-BRIEF.md', type: 'text/markdown; charset=utf-8' },
+  features: { file: path.join(__dirname, '..', 'IOS-360-FEATURES.md'), name: 'IOS-360-FEATURES.md', type: 'text/markdown; charset=utf-8' },
   page: { file: path.join(ROOT, 'index.html'), name: 'index.html', type: 'text/html; charset=utf-8' },
   server: { file: __filename, name: 'serve-viewer.js', type: 'text/javascript; charset=utf-8' },
 };
@@ -1866,7 +1867,7 @@ const saveKit = (kit) => fs.writeFileSync(KIT_FILE, JSON.stringify({ testRoom: k
 // written to logs or history beyond the link itself). The key is long and random, travels only
 // over https, and stops working when a new link is made or the link is turned off.
 //   GET /chat/-?kit=list             ->  {"files": [{"id", "name", "size"}], "testLink"}
-//   GET /chat/-?kit=<brief|page|server>   the file itself
+//   GET /chat/-?kit=<brief|features|page|server>   the file itself
 //   GET /chat/-?kit=zip              all of them in one zip file
 
 /** A zip file holding [entries] ({name, data}), written by hand: there are only a few small files. */

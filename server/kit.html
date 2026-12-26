@@ -40,7 +40,7 @@
   <p id="note"></p>
   <section class="card" id="files" hidden>
     <h2>Files</h2>
-    <p class="dim">One zip file. Unpack it, then give your Claude the brief (IOS-APP-BRIEF.md) with the other two files beside it.</p>
+    <p class="dim">One zip file. Unpack it, then give your Claude the brief (IOS-APP-BRIEF.md) with the other files beside it.</p>
     <div class="row"><div class="grow"><div class="name" id="zipName"></div><div class="size" id="zipSize"></div></div>
       <button type="button" class="main" id="all">Download</button></div>
     <div id="list"></div>
@@ -68,7 +68,7 @@ const ask = (what) => fetch(`/chat/-?kit=${what}`, { headers: { 'X-Call-Key': ke
 const el = (id) => document.getElementById(id);
 const make = (tag, properties, ...children) => { const made = Object.assign(document.createElement(tag), properties || {}); made.append(...children); return made; };
 const sizeText = (bytes) => (bytes >= 1048576 ? `${(bytes / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(bytes / 1024))} KB`);
-const WHAT = { brief: 'The brief: what the app is and how to build it', page: 'The web client, the working reference', server: 'The server, with every address the app talks to' };
+const WHAT = { brief: 'The brief: what the app is and how to build it', features: 'What has been added since the brief: the newer 360 features', page: 'The web client, the working reference', server: 'The server, with every address the app talks to' };
 
 async function download(file, button) {
   button.disabled = true;

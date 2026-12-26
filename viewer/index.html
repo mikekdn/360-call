@@ -318,10 +318,9 @@
   body.start.side #chatForm { margin-right: 108px; }
   body.start.side:has(#startJoin.live) #chatForm { margin-right: 270px; }
   /* This person, at the top left: picture and name. */
-  #me { display: none; position: absolute; top: 12px; left: 12px; height: 44px; max-width: 200px; align-items: center; gap: 10px;
+  #me { display: flex; position: absolute; top: 12px; left: 12px; height: 44px; max-width: 200px; align-items: center; gap: 10px;
     padding: 0 16px 0 4px; border: 0; border-radius: 22px; background: rgba(255, 255, 255, .15); color: #fff; font: inherit;
     font-weight: 600; cursor: pointer; }
-  body.start.side #me { display: flex; }
   #me .face { flex: none; width: 36px; height: 36px; border-radius: 50%; overflow: hidden; display: flex; align-items: center;
     justify-content: center; background: rgba(255, 255, 255, .18); }
   #me .face img { width: 100%; height: 100%; object-fit: cover; }
