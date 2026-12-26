@@ -150,9 +150,11 @@
   body.start.side #corner { left: 228px !important; }
   #callBar { color: #fff; font-size: 14px; font-weight: 600; white-space: nowrap; cursor: pointer; }
   #callBar[hidden] { display: none; }
-  #roomWho { display: none; margin: 0 0 6px 4px; font-size: 12px; font-weight: 600; color: #7fe39a; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  #roomWho.alone { color: rgba(255, 255, 255, .6); font-weight: 400; }
-  body.start #roomWho:not([hidden]) { display: block; }
+  /* How many people have the room open, beside the room's name: a small person and a number. */
+  .people { display: inline-flex; align-items: center; gap: 2px; flex: none; margin-left: 8px; font-size: 14px; font-weight: 700; color: #7fe39a; vertical-align: middle; }
+  .people.alone { color: rgba(255, 255, 255, .7); }
+  .people[hidden] { display: none; }
+  .people svg { width: 16px; height: 16px; fill: currentColor; }
   #typingLine { margin-top: 4px; padding-left: 14px; font-size: 12px; font-style: italic; opacity: .7; }
   #chatLatest { align-self: center; margin-top: 6px; padding: 6px 14px; border: 0; border-radius: 16px; background: #0084ff; color: #fff;
     font: inherit; font-size: 13px; cursor: pointer; }
@@ -256,8 +258,9 @@
      a small card, styled like the others: who is in the call, and the link to share. */
   #roomName { display: none; height: 44px; max-width: 200px; padding: 0 18px; border: 0; border-radius: 22px;
     background: rgba(255, 255, 255, .3); color: #fff; font: inherit; font-size: 16px; font-weight: 700; cursor: pointer;
-    overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  body.start #roomName { display: block; }
+    align-items: center; white-space: nowrap; }
+  #roomName .title { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  body.start #roomName { display: flex; }
   body.start #share { display: none; }
   #roomMenuAsk { position: fixed; inset: 0; z-index: 10; display: flex; align-items: center; justify-content: center;
     background: rgba(0, 0, 0, .4); }
@@ -267,7 +270,6 @@
     background: linear-gradient(135deg, rgba(32, 42, 99, .96), rgba(42, 27, 92, .96));
     box-shadow: 0 18px 48px rgba(0, 0, 0, .45); color: #fff; }
   #roomMenu strong { font-size: 20px; font-weight: 700; margin: 0 6px; }
-  #roomMenu #roomWho { margin: 0 6px 6px; opacity: .8; white-space: pre-line; }
   #roomMenu button { height: 48px; border: 0; border-radius: 24px; background: rgba(255, 255, 255, .15);
     color: #fff; font: inherit; font-size: 16px; cursor: pointer; }
   #roomMenu button.main { background: #34c759; font-weight: 600; }
@@ -324,6 +326,9 @@
   #me .face { flex: none; width: 36px; height: 36px; border-radius: 50%; overflow: hidden; display: flex; align-items: center;
     justify-content: center; background: rgba(255, 255, 255, .18); }
   #me .face img { width: 100%; height: 100%; object-fit: cover; }
+  /* A red dot on the button: accounts are waiting for an admin to approve them. */
+  #me.waiting::after { content: ''; position: absolute; top: 0; right: 0; width: 12px; height: 12px; border-radius: 50%;
+    background: #ff3b30; border: 2px solid #1c2350; box-sizing: border-box; }
   #me .who { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   #roomsAdd { position: absolute; top: 12px; right: 12px; width: 44px; height: 44px; }
   #roomsBox { width: min(520px, 92%); margin: 68px auto 24px; display: flex; flex-direction: column; gap: 8px; }
@@ -521,7 +526,6 @@
     <button id="chatClose" type="button" aria-label="Close the chat" title="Close the chat">
       <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="#fff" stroke-width="2.6" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
   </div>
-  <div id="roomWho" hidden></div>
   <div id="chatLog"></div>
   <button id="chatLatest" type="button" hidden>↓ Latest messages</button>
   <div id="typingLine" hidden></div>
@@ -1766,21 +1770,30 @@ function posterFor(name, place) {
 // where everyone else is. Asked every few seconds while in a call.
 let placeNames = {};
 let othersInCall = 0; // how many other devices are in the call, as the server last counted
-// On the room's chat screen, a line over the messages says who else has the room open (its chat,
-// or the call), or that nobody has. (In a call the tiles show who is there.)
-const roomWho = document.getElementById('roomWho');
-/** "Here now: Ben", "Here now: Ben, Anna +2" or "Only you are here": [others] is a name for each other device in the room. */
-function whoLine(others) {
-  if (!others.length) return 'Only you are here';
-  return `Here now: ${others.slice(0, 3).join(', ')}${others.length > 3 ? ` +${others.length - 3}` : ''}`;
+// Beside the room's name (on its button, and on its row in the list of rooms) a number says how
+// many people have the room open, its chat or the call, this person included: 1 is "only you".
+// The names are in the room's card. (In a call the tiles show who is there.)
+let hereNow = null; // a name for each other device in the room; null when the server did not say
+const PERSON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 12c2.21 0 4-1.79 4-4s-1.79-4-4-4-4 1.79-4 4 1.79 4 4 4zm0 2c-2.67 0-8 1.34-8 4v2h16v-2c0-2.66-5.33-4-8-4z"/></svg>';
+/** A new, filled-in count to put beside a room's name. */
+function peopleCount() {
+  const count = Object.assign(document.createElement('span'), { className: 'people' });
+  fillPeople(count);
+  return count;
 }
-/** [others] is null when the server did not say. */
+function fillPeople(count) {
+  count.hidden = !hereNow;
+  if (!hereNow) return;
+  count.innerHTML = PERSON;
+  count.append(String(hereNow.length + 1));
+  count.classList.toggle('alone', !hereNow.length);
+  count.title = hereNow.length ? `In this room now: you, ${hereNow.join(', ')}` : 'Only you are here.';
+}
 function showWhoHere(others) {
-  roomWho.hidden = !others;
-  if (!others) return;
-  roomWho.textContent = whoLine(others);
-  roomWho.classList.toggle('alone', !others.length);
-  roomWho.title = others.length ? `In this room now: ${others.join(', ')}` : 'Nobody else has this room open.';
+  const before = hereNow && hereNow.join('\n');
+  hereNow = others;
+  if (before === (others && others.join('\n')) && before !== null) return;
+  document.querySelectorAll('.people').forEach(fillPeople);
 }
 async function followWho() {
   for (;;) {
@@ -2154,11 +2167,27 @@ function showMe() {
  * person until one is set), which a click changes; and a button to change their name. Inside the
  * phone app the picture is set in the app's settings, so there only the name is asked.
  */
+/** For an admin: a red dot on the name button while accounts are waiting to be approved. [home] is the server's answer to home=1. */
+function showWaiting(home) {
+  const me = document.getElementById('me');
+  const waiting = home && home.home === true ? Number(home.waiting) || 0 : 0;
+  me.classList.toggle('waiting', waiting > 0);
+  me.title = waiting ? `${waiting} ${waiting === 1 ? 'account is' : 'accounts are'} waiting to be approved` : '';
+}
+async function checkWaiting() {
+  if (window.X6App || document.hidden) return;
+  try { showWaiting((await askRooms('-', 'home=1', adminKey())).body); } catch (error) { /* asked again later */ }
+}
+setTimeout(checkWaiting, 2000);
+setInterval(checkWaiting, 60000);
+document.addEventListener('visibilitychange', checkWaiting);
 async function meCard() {
   if (window.X6App) return askName();
   // On the server's own network the card also opens the server's admin page (which only answers
   // there): every room, the developer's files, and addresses blocked for wrong passwords.
-  const atHome = (await askRooms('-', 'home=1', adminKey())).body.home === true;
+  const home = (await askRooms('-', 'home=1', adminKey())).body;
+  const atHome = home.home === true;
+  showWaiting(home);
   showCard({
     title: myName || 'You',
     buttons: [
@@ -2168,7 +2197,7 @@ async function meCard() {
       ...(canPickSound ? [{ label: 'Sound output', act: pickSound }] : []),
       ...(myAccount() ? [{ label: 'Sign Out', red: true, act: signOut }]
         : [{ label: 'Sign in to an account', act: askSignIn }, { label: 'Register an account', act: askRegister }]),
-      ...(atHome ? [{ label: 'Admin settings', act: () => {
+      ...(atHome ? [{ label: home.waiting ? `Admin settings  ·  ${home.waiting} to approve` : 'Admin settings', act: () => {
         closeCard();
         window.open(adminPage(), '_blank');
       } }] : []),
@@ -4229,13 +4258,17 @@ async function showPermissions() {
   });
 }
 
-roomNameBtn.textContent = roomTitleOf(room);
+/** The room's button: its name, and how many people are here. */
+function showRoomName(title) {
+  roomNameBtn.replaceChildren(Object.assign(document.createElement('span'), { className: 'title', textContent: title }), peopleCount());
+}
+showRoomName(roomTitleOf(room));
 // The room's display name as the server has it now (it may have been changed, or this browser
 // may never have been told it, having come by a link).
 callFetch(`${chatUrl}?peek=0`).then((answer) => (answer.ok ? answer.json() : null)).then((peek) => {
   if (!peek || !peek.title || peek.title === roomTitleOf(room)) return;
   setRoomTitle(room, peek.title);
-  roomNameBtn.textContent = peek.title;
+  showRoomName(peek.title);
   document.title = `${peek.title} · 360 Call`;
 }).catch(() => {});
 roomNameBtn.addEventListener('click', () => roomMenuCard());
@@ -4277,7 +4310,8 @@ async function roomMenuCard(extra = []) {
   });
   try {
     const names = Object.values((await (await callFetch(`${chatUrl}?who=1`)).json()).names || {}).filter(Boolean);
-    card.line.textContent = names.length ? `In the call:\n${names.map((name) => `•  ${name}`).join('\n')}` : 'No one is in the call.';
+    const here = !hereNow ? '' : hereNow.length ? `Here now: you, ${hereNow.join(', ')}\n` : 'Only you are here.\n';
+    card.line.textContent = here + (names.length ? `In the call:\n${names.map((name) => `•  ${name}`).join('\n')}` : 'No one is in the call.');
   } catch (error) {
     card.line.textContent = 'Could not ask the server who is in the call.';
   }
@@ -4352,6 +4386,7 @@ function fillRooms() {
     const name = Object.assign(document.createElement('button'), {
       type: 'button', className: 'name', textContent: roomTitleOf(saved.name) + (saved.name === room ? '   ✓' : ''),
     });
+    if (saved.name === room) name.append(peopleCount());
     // The room this page is in is already open: its row just closes the list.
     name.addEventListener('click', () => (saved.name === room ? showRooms(false) : openRoom(saved.name, saved.key)));
     const more = Object.assign(document.createElement('button'), { type: 'button', className: 'more', textContent: '⋯' });

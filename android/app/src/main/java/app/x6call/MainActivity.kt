@@ -357,7 +357,7 @@ class MainActivity : AppCompatActivity() {
                     // The room was renamed since this phone last looked: the list is drawn again.
                     if (peek.title.isNotBlank() && peek.title != roomTitleOf(room.name)) {
                         setRoomTitle(room.name, peek.title)
-                        if (room.name == current) roomTitle.text = peek.title
+                        if (room.name == current) showWhoHere()
                         return@launch fillRooms()
                     }
                     if (peek.last.isEmpty()) return@launch
@@ -952,7 +952,10 @@ class MainActivity : AppCompatActivity() {
             googleClientId = askRooms("-", "google=1", "")?.second?.optString("clientId").orEmpty()
             // (Whether this phone may create and manage rooms: the server goes by the signed-in
             // account, an admin's, and no longer by being on its network once its owner is set up.)
-            onServerNetwork = askRooms("-", "home=1", accountKey())?.second?.optBoolean("home") == true
+            val home = askRooms("-", "home=1", accountKey())?.second
+            onServerNetwork = home?.optBoolean("home") == true
+            waitingAccounts = if (onServerNetwork) home?.optInt("waiting") ?: 0 else 0
+            showWaitingAccounts()
             // There the list shows every room on the server, not only those this phone has joined.
             val all = if (onServerNetwork) askRooms("-", "rooms=1", accountKey())?.second?.optJSONArray("rooms") else null
             serverRooms = List(all?.length() ?: 0) { index ->
@@ -1160,7 +1163,7 @@ class MainActivity : AppCompatActivity() {
         val top = (settingsButton.layoutParams as FrameLayout.LayoutParams).topMargin
         val row = topRowButtons()
         val step = (48 * resources.displayMetrics.density).toInt()
-        roomTitle.text = roomTitleOf(roomInput.text.toString().trim())
+        showWhoHere()
         for (button in listOf(settingsButton, backButton, roomTitle, lockButton, shareButton, aimButton, spotsButton, lowPowerButton)) {
             val index = row.indexOf(button)
             val show = index >= 0 && !floating
@@ -1914,7 +1917,8 @@ class MainActivity : AppCompatActivity() {
                 lifecycleScope.launch {
                     val names = askRooms(room, "who=1", CallKey.value)?.second?.optJSONObject("names")
                     val people = names?.keys()?.asSequence()?.map { names.optString(it) }?.filter { it.isNotEmpty() }?.toList()
-                    val who = when {
+                    val here = othersHere?.let { if (it.isEmpty()) "Only you are here.\n" else "Here now: you, " + it.joinToString(", ") + "\n" }.orEmpty()
+                    val who = here + when {
                         people == null -> "Could not ask the server who is in the call."
                         people.isEmpty() -> "No one is in the call."
                         else -> "In the call:\n" + people.joinToString("\n") { "•  $it" }
@@ -4961,20 +4965,41 @@ class MainActivity : AppCompatActivity() {
     }
 
     /**
-     * On the room's chat screen, a line over the messages says who else has the room open (its
-     * chat, or the call): "Here now: Ben, Anna +2", or "Only you are here". Not in a call, where
-     * the tiles show who is there.
+     * The room's button: its name and, on the room's chat screen, a small person and how many
+     * people have the room open (its chat, or the call), this phone included: 1 is "only you".
+     * The names are in the card the button opens. Not in a call, where the tiles show who is there.
      */
     private fun showWhoHere() {
+        val title = roomTitleOf(roomInput.text.toString().trim())
         val others = othersHere
-        findViewById<TextView>(R.id.whoHere).apply {
-            visibility = if (outsideCall() && others != null) View.VISIBLE else View.GONE
-            if (others != null) {
-                text = if (others.isEmpty()) "Only you are here"
-                else "Here now: " + others.take(3).joinToString(", ") + (if (others.size > 3) " +${others.size - 3}" else "")
-                alpha = if (others.isEmpty()) 0.75f else 1f
-            }
+        if (others == null || !outsideCall()) { roomTitle.text = title; return }
+        val green = Color.rgb(0x7F, 0xE3, 0x9A)
+        val colour = if (others.isEmpty()) Color.argb(0xB3, 0xFF, 0xFF, 0xFF) else green
+        val size = (16 * resources.displayMetrics.density).toInt()
+        val person = getDrawable(R.drawable.ic_person)!!.mutate().apply { setTint(colour); setBounds(0, 0, size, size) }
+        roomTitle.text = android.text.SpannableStringBuilder("$title   ").apply {
+            append("\u00A0", android.text.style.ImageSpan(person, android.text.style.ImageSpan.ALIGN_BASELINE), 0)
+            append("${others.size + 1}", android.text.style.ForegroundColorSpan(colour), 0)
         }
+    }
+
+    /** How many accounts are waiting for an admin to approve them, as the server last said (0 for anyone else). */
+    private var waitingAccounts = 0
+
+    /** A red dot on the settings button, and a count on its Admin tab, while accounts wait to be approved. */
+    private fun showWaitingAccounts() {
+        settingsButton.foreground = if (waitingAccounts > 0) object : android.graphics.drawable.Drawable() {
+            private val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { color = Color.rgb(0xFF, 0x3B, 0x30) }
+            override fun draw(canvas: android.graphics.Canvas) {
+                val r = 5 * resources.displayMetrics.density
+                canvas.drawCircle(bounds.right - r, bounds.top + r, r, paint)
+            }
+            override fun setAlpha(alpha: Int) {}
+            override fun setColorFilter(filter: android.graphics.ColorFilter?) {}
+            @Deprecated("Deprecated in Java")
+            override fun getOpacity() = android.graphics.PixelFormat.TRANSLUCENT
+        } else null
+        findViewById<TextView>(R.id.adminTab).text = if (waitingAccounts > 0) "Admin ($waitingAccounts)" else "Admin"
     }
 
     private fun render(message: String) {

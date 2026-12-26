@@ -1268,7 +1268,11 @@ function handleChat(req, res, roomName, query) {
   if (query.has('kit')) return handleKit(req, res, query, reply);
   // Whether this page or phone may create and manage rooms: the owner's sign-in (see mayAdmin).
   // (Still called "home": it used to go by the home network, and older apps ask for it by that name.)
-  if (query.has('home')) return reply(200, { home: mayAdmin(req) });
+  // "waiting": how many accounts are waiting to be approved, so an admin's app or page can show it.
+  if (query.has('home')) {
+    const home = mayAdmin(req);
+    return reply(200, home ? { home, waiting: Object.values(users).filter((user) => !user.approved).length } : { home });
+  }
   // On the home network the list of rooms shows every room there is, each with what opens it
   // (the admin page, which also only answers there, shows the same).
   if (query.has('rooms')) {
