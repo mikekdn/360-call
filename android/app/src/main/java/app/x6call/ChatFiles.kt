@@ -52,7 +52,7 @@ object ChatFiles {
             connectTimeout = 8000
             readTimeout = 60_000
             if (key == null) CallKey.sign(this)
-            else if (key.isNotEmpty() && this.url.protocol == "https") setRequestProperty("X-Call-Key", key)
+            else if (key.isNotEmpty()) setRequestProperty("X-Call-Key", key)
         }
 
     // Profile pictures: one per device, kept on the server under the device's mark (see Device).

@@ -429,6 +429,21 @@
             android:layout_marginTop="8dp"
             android:orientation="vertical" />
 
+        <!-- Shown while an account is signed in on this phone. -->
+        <Button
+            android:id="@+id/signOutButton"
+            android:layout_width="match_parent"
+            android:layout_height="48dp"
+            android:layout_marginTop="10dp"
+            android:background="@drawable/pill_red"
+            android:backgroundTint="#FF3B30"
+            android:stateListAnimator="@null"
+            android:text="Sign Out"
+            android:textAllCaps="false"
+            android:textColor="#FFFFFF"
+            android:textSize="16sp"
+            android:visibility="gone" />
+
         <TextView
             android:id="@+id/viewerLinkText"
             android:layout_width="match_parent"

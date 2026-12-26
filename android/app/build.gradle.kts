@@ -100,4 +100,9 @@ dependencies {
     implementation("androidx.camera:camera-view:$cameraX")
     // (The type CameraX hands its camera provider back in; its library does not pass it on.)
     implementation("com.google.guava:guava:33.4.0-android")
+
+    // "Sign in with Google": the phone's account sheet, which hands back a signed ID token.
+    implementation("androidx.credentials:credentials:1.3.0")
+    implementation("androidx.credentials:credentials-play-services-auth:1.3.0")
+    implementation("com.google.android.libraries.identity.googleid:googleid:1.1.1")
 }

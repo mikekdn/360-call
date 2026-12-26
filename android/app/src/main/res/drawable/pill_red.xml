@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- A solid pill. The app's theme tints a button's background, and a tint keeps the shape's own
+     see-through-ness, so a button that is to show a full colour (Sign Out in red, the green main
+     button of a card) uses this solid shape with its colour given as the tint. -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
+    <solid android:color="#FF3B30" />
+    <corners android:radius="24dp" />
+</shape>

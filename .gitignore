@@ -1,5 +1,8 @@
 # Secrets and private data: never commit these.
 server/rooms.json
+server/users.json
+server/google.json
+server/mail.json
 server/dev-kit.json
 server/caddy/duckdns-token.txt
 server/caddy/data/

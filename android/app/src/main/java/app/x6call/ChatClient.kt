@@ -52,7 +52,13 @@ class ChatClient(private val roomUrl: () -> String?) {
         val hands: List<String> = emptyList(),
         /** Quick reactions sent over the video in the last seconds. */
         val bursts: List<Burst> = emptyList(),
+        /** True when [typing] and [seen] already leave out this phone itself (the server said which device each is). */
+        val typingByDevice: Boolean = false,
     )
+
+    /** This phone's public mark: what the server makes of [deviceKey] (the start of its SHA-256). */
+    private fun ownMark(): String = if (deviceKey.length !in 16..200) "" else
+        java.security.MessageDigest.getInstance("SHA-256").digest(deviceKey.toByteArray()).joinToString("") { "%02x".format(it) }.take(16)
 
     class Burst(val id: Long, val name: String, val emoji: String)
 
@@ -189,7 +195,7 @@ class ChatClient(private val roomUrl: () -> String?) {
                     connection.doOutput = true
                     connection.setRequestProperty("Content-Type", "application/json")
                     if (toKey == null) CallKey.sign(connection)
-                    else if (toKey.isNotEmpty() && connection.url.protocol == "https") connection.setRequestProperty("X-Call-Key", toKey)
+                    else if (toKey.isNotEmpty()) connection.setRequestProperty("X-Call-Key", toKey)
                     connection.outputStream.use { it.write(body) }
                     connection.responseCode == HttpURLConnection.HTTP_OK
                 } finally {
@@ -235,17 +241,30 @@ class ChatClient(private val roomUrl: () -> String?) {
                 )
             }
             val typing = answer.optJSONArray("typing")
+            // Who writes, by device: this phone's own writing is left out, the same person's
+            // other phone or page is kept. (An older server sends names only.)
+            val typers = answer.optJSONArray("typers")
+            val mine = ownMark()
+            val writing = if (typers == null || mine.isEmpty()) null else
+                (0 until typers.length()).map { typers.getJSONObject(it) }.filter { it.optString("by") != mine }.map { it.optString("name") }.distinct()
             val seen = answer.optJSONObject("seen")
+            // How far each of the others has read, by device in the same way: the furthest any
+            // other device of that name has read.
+            val seers = answer.optJSONArray("seers")
+            val read = if (seers == null || mine.isEmpty()) null else
+                (0 until seers.length()).map { seers.getJSONObject(it) }.filter { it.optString("by") != mine }
+                    .groupBy({ it.optString("name") }, { it.optLong("id") }).mapValues { it.value.max() }
             return Fetched(
                 parse(answer.getJSONArray("messages")), parse(answer.optJSONArray("edits")),
                 answer.optLong("rev"), answer.optBoolean("more"),
                 State(
-                    List(typing?.length() ?: 0) { typing!!.optString(it) },
-                    seen?.keys()?.asSequence()?.associateWith { seen.optLong(it) }.orEmpty(),
+                    writing ?: List(typing?.length() ?: 0) { typing!!.optString(it) },
+                    read ?: seen?.keys()?.asSequence()?.associateWith { seen.optLong(it) }.orEmpty(),
                     answer.optJSONArray("hands").let { hands -> List(hands?.length() ?: 0) { hands!!.optString(it) } },
                     answer.optJSONArray("bursts").let { bursts ->
                         List(bursts?.length() ?: 0) { bursts!!.getJSONObject(it).let { b -> Burst(b.optLong("id"), b.optString("name"), b.optString("emoji")) } }
                     },
+                    writing != null && read != null,
                 ),
             )
         } finally {

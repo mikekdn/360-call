@@ -173,13 +173,11 @@ class WatchActivity : AppCompatActivity() {
             .apply {
                 // A public name is one https address for everything; at home the page talks to
                 // the media server directly.
-                if (CallAddress.isPublic(server)) {
-                    appendQueryParameter("base", CallAddress.site(server))
-                    // The bundled page never leaves the phone, so the password can ride in its address.
-                    appendQueryParameter("key", CallKey.value)
-                } else {
-                    appendQueryParameter("server", "$server:8889")
-                }
+                // One address for everything, the public name or the home-network one: the page
+                // server, which asks for the room's password whichever way it is reached.
+                appendQueryParameter("base", CallAddress.site(server))
+                // The bundled page never leaves the phone, so the password can ride in its address.
+                appendQueryParameter("key", CallKey.value)
             }
             // The name is set in the app's settings, so the page does not ask for one itself.
             .appendQueryParameter("name", intent.getStringExtra(EXTRA_NAME).orEmpty())

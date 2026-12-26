@@ -98,11 +98,21 @@ function say(message) {
   note.textContent = message || '';
 }
 
+// Where this page is: /admin on this PC, /call/admin at the https address. What it asks the
+// server carries the key of the account signed in on the call page (same address, so the same
+// browser storage): only an admin's key is answered once the owner has been set up.
+const BASE = location.pathname.replace(/\/admin\/?$/, '');
+function accountKey() {
+  if (window.X6Admin) return window.X6Admin.key(); // inside the phone app, which holds the sign-in
+  try { return (JSON.parse(localStorage.getItem('x6call.account')) || {}).key || ''; } catch (error) { return ''; }
+}
+const withKey = (headers = {}) => (accountKey() ? { ...headers, 'X-Call-Key': accountKey() } : headers);
+
 async function send(action, body) {
   try {
-    const response = await fetch(`/admin/${action}`, {
+    const response = await fetch(`${BASE}/admin/${action}`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: withKey({ 'Content-Type': 'application/json' }),
       body: JSON.stringify(body),
     });
     const answer = await response.json().catch(() => ({}));
@@ -406,6 +416,135 @@ function copyRow({ label, value, secret, shownKey }) {
   return row;
 }
 
+// Accounts: people who registered with a name and password. One waiting to be approved has its
+// rooms ticked first (kept here until Approve is pressed); for an approved one a tap on a room
+// gives or takes it away at once.
+const picked = new Map(); // waiting account's name -> Set of rooms ticked for it
+
+// Setting up the server: until the owner has signed in, this page (open to the home network
+// until then) leads with choosing the owner, the one admin whose rights can never be removed.
+function setupCard(state) {
+  if (state.ownerReady) return [];
+  const card = element('section', { className: 'card' });
+  const email = element('input', { className: 'grow', type: 'email', value: state.ownerEmail || '', placeholder: 'Your Google address', autocomplete: 'off', spellcheck: false });
+  const keep = element('button', { type: 'button', className: 'main', textContent: 'Save' });
+  email.onfocus = () => { editing = true; };
+  email.onblur = () => { editing = false; };
+  keep.onclick = () => { editing = false; send('google', { adminEmail: email.value.trim() }); };
+  const steps = !state.googleClientId ? 'First paste a Google client ID under Accounts below, to switch on “Sign in with Google”.'
+    : !state.ownerEmail ? 'Type the Google address of the server’s owner.'
+      : `Now open the call page and press “Sign in with Google” as ${state.ownerEmail}. From then on, only admins can open this page, see every room, and create or manage rooms; being on the home network no longer gives that.`;
+  card.append(element('h2', { textContent: 'Set up the admin account' }),
+    element('p', { className: 'dim', textContent: `The owner is the admin who can never be removed, and can make other accounts admins. ${steps}` }),
+    element('div', { className: 'row' }, element('span', { className: 'label', textContent: 'Owner' }), email, keep));
+  return [card];
+}
+function usersCard(state) {
+  const users = state.users || [];
+  const card = element('section', { className: 'card' });
+  const waiting = users.filter((user) => !user.approved).length;
+  card.append(element('h2', { textContent: 'Accounts' }),
+    element('p', { className: 'dim', textContent: users.length
+      ? `${waiting ? `${waiting} waiting for your approval. ` : ''}Tap the rooms each person may open.`
+      : 'Nobody has registered. People register from the call page or the app (“Register”); they get in once you approve them here.' }));
+  // "Sign in with Google" is on while a client ID is set here (from a Google Cloud project: an
+  // OAuth client of type "Web application" whose JavaScript origin is this server's https address).
+  const google = element('div', { className: 'row' });
+  const clientId = element('input', { className: 'grow', value: state.googleClientId || '', placeholder: 'Client ID, ending in .apps.googleusercontent.com', autocomplete: 'off', spellcheck: false });
+  const keep = element('button', { type: 'button', textContent: 'Save' });
+  clientId.onfocus = () => { editing = true; };
+  clientId.onblur = () => { editing = false; };
+  keep.onclick = () => { editing = false; send('google', { clientId: clientId.value.trim() }); };
+  google.append(element('span', { className: 'label', textContent: `Sign in with Google: ${state.googleClientId ? 'on' : 'off (paste a client ID to switch it on)'}` }), clientId, keep);
+  card.append(google);
+  // The mail account that sends password-reset links (its SMTP server, such as smtp.gmail.com
+  // on port 465 with an app password). The password is typed here and never shown again.
+  const mail = state.mail || {};
+  const field = (value, placeholder, more = {}) => {
+    const input = element('input', { className: 'grow', value: value || '', placeholder, autocomplete: 'off', spellcheck: false, ...more });
+    input.onfocus = () => { editing = true; };
+    input.onblur = () => { editing = false; };
+    return input;
+  };
+  const host = field(mail.host, 'Mail server, such as smtp.gmail.com');
+  const port = field(mail.port, 'Port', { className: '', size: 5, inputMode: 'numeric' });
+  const user = field(mail.user, 'Mail account (its address)');
+  const secret = field('', mail.ready ? 'Password: saved (type to change)' : 'Its password, or app password', { type: 'password', autocomplete: 'new-password' });
+  const saveMail = element('button', { type: 'button', textContent: 'Save' });
+  saveMail.onclick = () => { editing = false; send('mail', { host: host.value.trim(), port: port.value.trim(), user: user.value.trim(), from: user.value.trim(), password: secret.value }); };
+  const test = element('button', { type: 'button', textContent: 'Send a test' });
+  test.onclick = async () => {
+    const to = await ask({ title: 'Send a test message', text: 'To which address?', input: mail.user || '', yes: 'Send' });
+    if (to && await send('mail-test', { to })) say(`Test message sent to ${to}.`);
+  };
+  card.append(
+    element('div', { className: 'row' }, element('span', { className: 'label', textContent: `Password-reset mail: ${mail.ready ? 'on' : 'off (until a mail account is saved, people who forget their password show here as “Asked for a reset”)'}` }), host, port),
+    element('div', { className: 'row' }, user, secret, saveMail, ...(mail.ready ? [test] : [])));
+  for (const user of users) {
+    if (!user.approved && !picked.has(user.id)) picked.set(user.id, new Set());
+    const chosen = user.approved ? new Set(user.rooms) : picked.get(user.id);
+    const box = element('div', { className: 'ends' });
+    const head = element('div', { className: 'row' });
+    // (Someone who signed in with Google is shown with the address Google vouched for.)
+    head.append(element('strong', { className: 'grow', textContent: user.email ? `${user.name} · ${user.email}` : user.name }),
+      ...(user.resetAsked ? [element('span', { className: 'pill warn', textContent: 'Asked for a reset' })] : []),
+      ...(user.google ? [element('span', { className: 'pill', textContent: 'Google' })] : []),
+      ...(user.admin ? [element('span', { className: 'pill live', textContent: user.owner ? 'Owner' : 'Admin' })] : []),
+      element('span', { className: `pill ${user.approved ? 'live' : 'warn'}`, textContent: user.approved ? 'Approved' : 'Waiting' }));
+    if (user.approved && user.devices) head.append(element('span', { className: 'pill', textContent: user.devices === 1 ? 'signed in on 1 device' : `signed in on ${user.devices} devices` }));
+    const roomsRow = element('div', { className: 'row' });
+    roomsRow.append(element('span', { className: 'label', textContent: 'Rooms' }));
+    for (const room of state.rooms.filter((one) => one.added)) {
+      const on = chosen.has(room.name);
+      const toggle = element('button', { type: 'button', className: on ? 'main' : '', textContent: `${on ? '✓ ' : ''}${room.title || room.name}` });
+      toggle.setAttribute('aria-pressed', String(on));
+      toggle.onclick = () => {
+        if (on) chosen.delete(room.name); else chosen.add(room.name);
+        if (user.approved) send('user', { id: user.id,rooms: [...chosen] }); else refresh(true);
+      };
+      roomsRow.append(toggle);
+    }
+    const acts = element('div', { className: 'row' });
+    if (!user.approved) {
+      const approve = element('button', { type: 'button', className: 'main', textContent: 'Approve' });
+      approve.onclick = async () => {
+        if (!chosen.size && !await ask({ title: `Approve ${user.name} with no rooms?`, text: 'They can sign in but will see no rooms until you tap some.', yes: 'Approve' })) return;
+        picked.delete(user.id);
+        send('user', { id: user.id,rooms: [...chosen] });
+      };
+      const decline = element('button', { type: 'button', className: 'danger', textContent: 'Decline' });
+      decline.onclick = async () => {
+        if (await ask({ title: `Decline ${user.name}?`, text: 'The registration is deleted.', yes: 'Decline', danger: true })) send('user', { id: user.id,remove: true });
+      };
+      acts.append(approve, decline);
+    } else {
+      const password = element('button', { type: 'button', textContent: 'New password' });
+      password.onclick = async () => {
+        const typed = await ask({ title: `New password for ${user.name}`, text: 'At least 8 characters. They are signed out everywhere and sign in again with it.', input: '', yes: 'Set password' });
+        if (typed) send('user', { id: user.id,password: typed });
+      };
+      const out = element('button', { type: 'button', textContent: 'Sign out everywhere' });
+      out.onclick = () => send('user', { id: user.id,signout: true });
+      const remove = element('button', { type: 'button', className: 'danger', textContent: 'Remove' });
+      remove.onclick = async () => {
+        if (await ask({ title: `Remove ${user.name}?`, text: 'The account is deleted and they are signed out.', yes: 'Remove', danger: true })) send('user', { id: user.id,remove: true });
+      };
+      // An admin can open this page, every room, and create or manage rooms. Any admin can make
+      // or unmake another; the owner's rights stay, and the owner cannot be removed.
+      const admin = element('button', { type: 'button', textContent: user.admin ? 'Remove admin' : 'Make admin' });
+      admin.onclick = async () => {
+        if (user.admin || await ask({ title: `Make ${user.name} an admin?`, text: 'They can open this page and every room, create and delete rooms, and approve accounts.', yes: 'Make admin' })) send('user', { id: user.id, admin: !user.admin });
+      };
+      acts.append(...(user.owner ? [] : [admin]), ...(user.google ? [] : [password]), ...(user.devices ? [out] : []), ...(user.owner ? [] : [remove]));
+    }
+    // (An admin opens every room, so there is nothing to tick.)
+    if (user.admin) roomsRow.replaceChildren(element('span', { className: 'label', textContent: 'Rooms' }), element('span', { className: 'dim', textContent: 'Every room' }));
+    box.append(head, roomsRow, acts);
+    card.append(box);
+  }
+  return card;
+}
+
 /** Addresses shut out for too many wrong room passwords, each with a button to let it in again. Nothing when there are none. */
 function blockedCard(state) {
   const blocked = state.blocked || [];
@@ -472,7 +611,15 @@ function kitCard(state) {
   const files = element('div', { className: 'row' }, element('span', { className: 'label', textContent: 'Files to send' }));
   for (const name of kit.files || []) {
     const get = element('button', { type: 'button', textContent: names[name] || name, title: `Download ${names[name] || name}` });
-    get.onclick = () => { location.href = `/admin/kit/${name}`; };
+    // (Fetched and then saved, so that the request can carry the admin's key.)
+    get.onclick = async () => {
+      const response = await fetch(`${BASE}/admin/kit/${name}`, { headers: withKey() });
+      if (!response.ok) return say('That file could not be fetched.');
+      const named = /filename="([^"]+)"/.exec(response.headers.get('Content-Disposition') || '');
+      const link = element('a', { href: URL.createObjectURL(await response.blob()), download: named ? named[1] : name });
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(link.href), 60000);
+    };
     files.append(get);
   }
   card.append(files);
@@ -484,7 +631,17 @@ function kitCard(state) {
 async function refresh(force) {
   let state;
   try {
-    state = await (await fetch('/admin/state')).json();
+    const response = await fetch(`${BASE}/admin/state`, { headers: withKey() });
+    state = await response.json();
+    if (response.status === 401) {
+      // Not an admin's sign-in. Nothing is shown; the call page is where to sign in.
+      document.getElementById('summary').replaceChildren(
+        'This page is for admins. Sign in on the call page with an admin account, then come back here. ',
+        element('a', { href: `${BASE}/`, textContent: 'Open the call page' }));
+      for (const id of ['kit', 'blocked', 'rooms']) document.getElementById(id).replaceChildren();
+      lastDrawn = '';
+      return;
+    }
   } catch (error) {
     document.getElementById('summary').textContent = 'The page server did not answer.';
     return;
@@ -507,7 +664,7 @@ async function refresh(force) {
     return;
   }
   document.getElementById('kit').replaceChildren(kitCard(state));
-  document.getElementById('blocked').replaceChildren(...blockedCard(state));
+  document.getElementById('blocked').replaceChildren(...setupCard(state), ...blockedCard(state), usersCard(state));
   roomsEl.replaceChildren(...state.rooms.map(roomCard));
   if (!state.rooms.length) roomsEl.append(element('p', { className: 'card dim', textContent: 'No rooms yet. Create one with the plus on the list of rooms, in the app or on the call page.' }));
 }

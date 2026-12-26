@@ -50,10 +50,12 @@ object CallAddress {
     }.getOrDefault("")
 
     /** Where calls are set up, without a trailing slash; add "/room/whip" or "/room/whep". */
-    fun media(server: String): String = if (isPublic(server)) "https://$server/media" else "http://$server:$MEDIA_PORT"
+    // (Always through the page server, which asks for the room's password or a sign-in; the
+    // media server itself answers only the PC it runs on.)
+    fun media(server: String): String = "${site(server)}/media"
 
     /** The port to try when checking that the server answers at all. */
-    fun port(server: String): Int = if (isPublic(server)) 443 else MEDIA_PORT
+    fun port(server: String): Int = if (isPublic(server)) 443 else SITE_PORT
 }
 
 /**
@@ -71,8 +73,11 @@ object CallKey {
     @Volatile
     var value: String = ""
 
-    /** Adds the password to a request. It is only ever sent over https, never in the clear. */
+    /**
+     * Adds the password to a request. Over the public address that is https; a server reached by
+     * its home-network address has no https, and the password goes over that network as it is.
+     */
     fun sign(connection: java.net.HttpURLConnection) {
-        if (value.isNotEmpty() && connection.url.protocol == "https") connection.setRequestProperty("X-Call-Key", value)
+        if (value.isNotEmpty()) connection.setRequestProperty("X-Call-Key", value)
     }
 }

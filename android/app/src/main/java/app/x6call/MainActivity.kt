@@ -256,11 +256,82 @@ class MainActivity : AppCompatActivity() {
         override fun handleOnBackPressed() = showRooms(true)
     }
 
+    private var joinCard: View? = null
+    private var joinGoogle: View? = null
+
+    /** The card at the top of the page while nobody is signed in: join a room, or sign in or register. */
+    private fun makeJoinCard(): View {
+        val density = resources.displayMetrics.density
+        fun dp(value: Int) = (value * density).toInt()
+        val fill = android.widget.LinearLayout.LayoutParams.MATCH_PARENT
+        val wrap = android.widget.LinearLayout.LayoutParams.WRAP_CONTENT
+        val text = android.text.InputType.TYPE_CLASS_TEXT
+        val keyboard = getSystemService(Context.INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager
+        val nameField = dialogField(getString(R.string.room_hint), text or android.text.InputType.TYPE_TEXT_FLAG_CAP_WORDS, 60)
+        val passwordField = dialogField(getString(R.string.rooms_password_hint), text or android.text.InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD)
+        listOf(nameField, passwordField).forEach { field -> field.setOnClickListener { keyboard.showSoftInput(field, 0) } }
+        val error = TextView(this).apply { setTextColor(Color.rgb(0xFF, 0x9C, 0x94)); visibility = View.GONE }
+        fun say(problem: String) { error.text = problem; error.visibility = if (problem.isEmpty()) View.GONE else View.VISIBLE }
+        fun pill(label: String, main: Boolean, onPress: () -> Unit) = android.widget.Button(this).apply {
+            this.text = label
+            isAllCaps = false
+            setTextColor(Color.WHITE)
+            textSize = 16f
+            setBackgroundResource(if (main) R.drawable.pill_red else R.drawable.pill_input)
+            if (main) backgroundTintList = ColorStateList.valueOf(COLOR_START_CALL)
+            stateListAnimator = null
+            setOnClickListener { onPress() }
+        }
+        val join = pill(getString(R.string.rooms_join), true) {
+            joinTypedRoom(false, nameField.text.toString().trim(), passwordField.text.toString().trim(), say = { say(it) }, done = {
+                nameField.setText(""); passwordField.setText(""); say("")
+                keyboard.hideSoftInputFromWindow(nameField.windowToken, 0)
+            })
+        }
+        val pair = android.widget.LinearLayout(this).apply {
+            orientation = android.widget.LinearLayout.HORIZONTAL
+            addView(pill("Sign in", false) { askSignIn() }, android.widget.LinearLayout.LayoutParams(0, dp(48), 1f).apply { marginEnd = dp(8) })
+            addView(pill("Register", false) { askRegister() }, android.widget.LinearLayout.LayoutParams(0, dp(48), 1f))
+        }
+        val google = pill("Sign in with Google", false) { googleSignIn() }.also { joinGoogle = it }
+        return android.widget.LinearLayout(this).apply {
+            orientation = android.widget.LinearLayout.VERTICAL
+            setBackgroundResource(R.drawable.settings_panel)
+            setPadding(dp(18), dp(18), dp(18), dp(16))
+            layoutParams = android.widget.LinearLayout.LayoutParams(fill, wrap).apply { bottomMargin = dp(16) }
+            addView(TextView(this@MainActivity).apply {
+                this.text = getString(R.string.rooms_join_title)
+                setTextColor(Color.WHITE)
+                textSize = 20f
+                setTypeface(typeface, android.graphics.Typeface.BOLD)
+            }, android.widget.LinearLayout.LayoutParams(fill, wrap).apply { bottomMargin = dp(12) })
+            addView(nameField)
+            addView(passwordField)
+            addView(error, android.widget.LinearLayout.LayoutParams(fill, wrap).apply { bottomMargin = dp(8) })
+            addView(join, android.widget.LinearLayout.LayoutParams(fill, dp(48)))
+            addView(TextView(this@MainActivity).apply {
+                this.text = "or, with an account"
+                setTextColor(Color.argb(0xB0, 0xFF, 0xFF, 0xFF))
+                textSize = 13f
+                gravity = Gravity.CENTER
+            }, android.widget.LinearLayout.LayoutParams(fill, wrap).apply { topMargin = dp(12); bottomMargin = dp(8) })
+            addView(pair, android.widget.LinearLayout.LayoutParams(fill, wrap))
+            addView(google, android.widget.LinearLayout.LayoutParams(fill, dp(48)).apply { topMargin = dp(8) })
+        }
+    }
+
     private fun fillRooms() {
         val list = findViewById<android.widget.LinearLayout>(R.id.roomsList)
         val density = resources.displayMetrics.density
         val current = roomInput.text.toString().trim()
-        list.removeAllViews()
+        // With nobody signed in, the page leads with joining a room, signing in and registering
+        // (the card stays put while the rows under it are redrawn, so typing is not lost).
+        val signedOut = accountKey().isEmpty()
+        for (index in list.childCount - 1 downTo 0) if (list.getChildAt(index) !== joinCard || !signedOut) list.removeViewAt(index)
+        if (signedOut) {
+            val card = joinCard ?: makeJoinCard().also { joinCard = it }
+            if (card.parent == null) list.addView(card, 0)
+        } else joinCard = null
         val mine = savedRooms()
         for (room in mine + serverRooms.filter { found -> mine.none { it.name == found.name } }) {
             val listed = mine.any { it.name == room.name }
@@ -348,7 +419,7 @@ class MainActivity : AppCompatActivity() {
                 connection.connectTimeout = 6000
                 connection.readTimeout = 6000
                 // Only ever sent over https, the same as CallKey.sign.
-                if (password.isNotEmpty() && connection.url.protocol == "https") connection.setRequestProperty("X-Call-Key", password)
+                if (password.isNotEmpty()) connection.setRequestProperty("X-Call-Key", password)
                 try {
                     when (connection.responseCode) {
                         200 -> false
@@ -366,21 +437,219 @@ class MainActivity : AppCompatActivity() {
      * anywhere else rooms cannot be created, so it goes straight to joining.
      */
     private fun onAddRoom() {
+        // (Signing in and registering are on the page itself while nobody is signed in; signing
+        // out is in the settings.)
         if (!onServerNetwork) return askRoom(create = false)
         appDialog(
             "", null, emptyList(),
             listOf(
-                getString(R.string.rooms_join_title) to { box -> box.dialog.dismiss(); askRoom(create = false) },
-                getString(R.string.rooms_create_title) to { box -> box.dialog.dismiss(); askRoom(create = true) },
+                getString(R.string.rooms_join_title) to { box: AppDialog -> box.dialog.dismiss(); askRoom(create = false) },
+                getString(R.string.rooms_create_title) to { box: AppDialog -> box.dialog.dismiss(); askRoom(create = true) },
             ),
             stacked = true,
         )
     }
 
+    // Accounts. Someone may register a name and password; the owner approves it on the server's
+    // admin page and picks its rooms. Signing in gives a key that opens just those rooms: it is
+    // kept on this phone and used as those rooms' password, so they sit on the list of rooms
+    // like any other. (See "Accounts" in server/serve-viewer.js; the web page does the same.)
+
+    private fun accountKey(): String = prefs.getString("account_key", null).orEmpty()
+
+    /** Makes the list of rooms match what the account may open: its rooms added, those taken away removed. */
+    private fun keepAccountRooms(key: String, allowed: org.json.JSONArray?) {
+        val rooms = List(allowed?.length() ?: 0) { allowed!!.getJSONObject(it) }
+        rooms.forEach { setRoomTitle(it.optString("name"), it.optString("title")) }
+        // (A room already on the list by its own password or link stays as it is.)
+        val others = savedRooms().filter { it.password != key }
+        saveRooms(rooms.map { it.optString("name") }.filter { name -> name.isNotEmpty() && others.none { it.name == name } }.map { SavedRoom(it, key) } + others)
+    }
+
+    private fun forgetAccount() {
+        val key = accountKey()
+        if (key.isNotEmpty()) saveRooms(savedRooms().filter { it.password != key })
+        prefs.edit().remove("account_key").remove("account_name").apply()
+        if (roomsShowing) fillRooms()
+    }
+
+    private fun askSignIn() {
+        val text = android.text.InputType.TYPE_CLASS_TEXT
+        val nameField = dialogField("Name", text, 30)
+        val passwordField = dialogField("Password", text or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD, 200)
+        appDialog("Sign in", null, listOf(nameField, passwordField), listOf("Reset Password" to { box: AppDialog -> box.dialog.dismiss(); askForgot() }, "Sign in" to { box: AppDialog ->
+            val name = nameField.text.toString().trim()
+            val password = passwordField.text.toString()
+            if (name.isEmpty() || password.isEmpty()) box.say("Type your name and password.") else box.work {
+                box.say("")
+                val problem = signedIn(askRooms("-", "signin=1", "", org.json.JSONObject().put("name", name).put("password", password).toString()))
+                if (problem.isEmpty()) box.dialog.dismiss() else box.say(problem)
+            }
+        }))
+    }
+
+    /** Acts on the server's answer to a sign-in: keeps the account and its rooms. Gives what to say if it did not get that far. */
+    private fun signedIn(answer: Pair<Int, org.json.JSONObject>?): String {
+        if (answer == null) return "Could not reach the server."
+        if (answer.first != 200) return answer.second.optString("error").ifEmpty { "Wrong name or password." }
+        val key = answer.second.optString("key")
+        prefs.edit().putString("account_key", key).putString("account_name", answer.second.optString("name")).apply()
+        keepAccountRooms(key, answer.second.optJSONArray("rooms"))
+        if (roomsShowing) fillRooms()
+        if (answer.second.optJSONArray("rooms")?.length() == 0) return "Signed in, but no rooms have been set for this account yet."
+        showNote("Signed in as ${answer.second.optString("name")}")
+        return ""
+    }
+
+    /** The server's Google client ID; empty while signing in with Google is not switched on there. */
+    private var googleClientId = ""
+
+    /**
+     * "Sign in with Google": the phone's own Google account sheet gives a signed note saying who
+     * the person is, and the server checks it. The first time, that leaves an account waiting for
+     * the owner's approval. (The web page does the same with Google's button.)
+     */
+    private fun googleSignIn() {
+        fun tell(text: String) { appDialog("Sign in with Google", text, emptyList(), emptyList()) }
+        if (googleBusy) return // a second press while the first is still under way
+        googleBusy = true
+        joinGoogle?.alpha = 0.5f
+        lifecycleScope.launch {
+            try { googleSignInNow(::tell) } finally { googleBusy = false; joinGoogle?.alpha = 1f }
+        }
+    }
+
+    private var googleBusy = false
+
+    private suspend fun googleSignInNow(tell: (String) -> Unit) {
+        run {
+            // The server's client ID is asked for now if it is not known yet, so that what went
+            // wrong (no answer, or not set up there) can be said.
+            if (googleClientId.isEmpty()) {
+                val answer = askRooms("-", "google=1", "")
+                    ?: return@run tell("Could not reach the server (${serverInput.text.toString().trim()}).")
+                if (answer.first != 200) return@run tell(answer.second.optString("error").ifEmpty { "The server answered ${answer.first}." })
+                googleClientId = answer.second.optString("clientId")
+                if (googleClientId.isEmpty()) return@run tell("Signing in with Google is not set up on this server.")
+            }
+            val option = com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption.Builder(googleClientId).build()
+            val request = androidx.credentials.GetCredentialRequest.Builder().addCredentialOption(option).build()
+            val token = try {
+                val got = androidx.credentials.CredentialManager.create(this@MainActivity).getCredential(this@MainActivity, request)
+                com.google.android.libraries.identity.googleid.GoogleIdTokenCredential.createFrom(got.credential.data).idToken
+            } catch (cancelled: androidx.credentials.exceptions.GetCredentialCancellationException) {
+                // Backing out of the sheet says nothing. Google also reports it this way when it
+                // refuses after an account was picked (most often: this app, by its package name
+                // and signing fingerprint, is not registered as an Android client in the Google
+                // Cloud project), and that is said.
+                val why = cancelled.message.orEmpty()
+                android.util.Log.w("X6Call", "Google sign-in cancelled: $why")
+                if (why.contains("cancelled by the user", ignoreCase = true) || why.isBlank()) return@run
+                return@run tell("Google did not finish the sign-in ($why). If you picked an account, this app is probably not registered yet as an Android client in the Google Cloud project.")
+            } catch (problem: Exception) {
+                android.util.Log.w("X6Call", "Google sign-in failed", problem)
+                return@run tell("Google sign-in did not work on this phone. (${problem.message ?: problem.javaClass.simpleName})")
+            }
+            val problem = signedIn(askRooms("-", "gsignin=1", "", org.json.JSONObject().put("credential", token).toString()))
+            if (problem.isNotEmpty()) tell(problem)
+        }
+    }
+
+    /**
+     * A forgotten password: the address given when registering is sent a link that opens the
+     * call page on a card for choosing a new one. Where the server has no mail account, the owner
+     * is shown that the person asked, and sets a new password for them.
+     */
+    private fun askForgot() {
+        val emailField = dialogField("Email", android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS, 120)
+        appDialog("Reset Password", "Type the email address you registered with.", listOf(emailField), listOf("Send" to { box ->
+            val email = emailField.text.toString().trim()
+            if (!android.util.Patterns.EMAIL_ADDRESS.matcher(email).matches()) box.say("Type your email address.") else box.work {
+                box.say("")
+                val answer = askRooms("-", "forgot=1", "", org.json.JSONObject().put("email", email).toString())
+                when {
+                    answer == null -> box.say("Could not reach the server.")
+                    answer.first != 200 -> box.say(answer.second.optString("error").ifEmpty { "That did not work." })
+                    else -> {
+                        box.dialog.dismiss()
+                        appDialog(
+                            "Reset Password",
+                            if (answer.second.optBoolean("mail")) "If that address has an account, a link to choose a new password is on its way. It works for 30 minutes."
+                            else "If that address has an account, the owner has been told and will give you a new password.",
+                            emptyList(), emptyList(),
+                        )
+                    }
+                }
+            }
+        }))
+    }
+
+    private fun askRegister() {
+        val secret = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
+        val nameField = dialogField("Name", android.text.InputType.TYPE_CLASS_TEXT, 30)
+        val emailField = dialogField("Email", android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS, 120)
+        val passwordField = dialogField("Password (8 or more)", secret, 200)
+        val againField = dialogField("Password again", secret, 200)
+        appDialog(
+            "Register", "Choose a name and a password. The email address is only for resetting a forgotten password. The owner has to approve the account before you can sign in.",
+            listOf(nameField, emailField, passwordField, againField),
+            listOf("Register" to { box ->
+                val name = nameField.text.toString().trim()
+                val password = passwordField.text.toString()
+                when {
+                    name.isEmpty() || password.isEmpty() -> box.say("Type a name and a password.")
+                    !android.util.Patterns.EMAIL_ADDRESS.matcher(emailField.text.toString().trim()).matches() -> box.say("Type your email address.")
+                    password != againField.text.toString() -> box.say("The two passwords are not the same.")
+                    else -> box.work {
+                        box.say("")
+                        val answer = askRooms("-", "register=1", "", org.json.JSONObject().put("name", name).put("email", emailField.text.toString().trim()).put("password", password).toString())
+                        when {
+                            answer == null -> box.say("Could not reach the server.")
+                            answer.first != 200 -> box.say(answer.second.optString("error").ifEmpty { "That did not work." })
+                            else -> {
+                                box.dialog.dismiss()
+                                appDialog("Sent", "Your registration is waiting to be approved. Sign in once the owner has approved it.", emptyList(), emptyList())
+                            }
+                        }
+                    }
+                }
+            }),
+        )
+    }
+
+    private fun signOut() {
+        val key = accountKey()
+        lifecycleScope.launch {
+            if (key.isNotEmpty()) askRooms("-", "signout=1", "", org.json.JSONObject().put("token", key).toString())
+            forgetAccount()
+            showNote("Signed out")
+        }
+    }
+
+    /** Asks the server what the signed-in account may open now, so rooms given or taken away show up. */
+    private suspend fun refreshAccount() {
+        val key = accountKey()
+        if (key.isEmpty()) return
+        val answer = askRooms("-", "account=1", key) ?: return
+        if (answer.first == 401) return forgetAccount() // signed out by the owner, or the account is gone
+        if (answer.first == 200) keepAccountRooms(key, answer.second.optJSONArray("rooms"))
+    }
+
     // The small boxes that ask for something (a room to join, a new name, a host's code) look
     // like the settings card: the same dark rounded panel, see-through fields and pill buttons.
 
-    private class AppDialog(val dialog: android.app.Dialog, val say: (String) -> Unit)
+    private inner class AppDialog(val dialog: android.app.Dialog, val say: (String) -> Unit) {
+        var busy = false
+        var showBusy: (Boolean) -> Unit = {}
+
+        /** Runs [block] (asking the server, say); until it is done the box's buttons take no second press. */
+        fun work(block: suspend () -> Unit) {
+            if (busy) return
+            busy = true
+            showBusy(true)
+            lifecycleScope.launch { try { block() } finally { busy = false; showBusy(false) } }
+        }
+    }
 
     /** A box to type in, as on the settings card. */
     private fun dialogField(hint: String, type: Int, maxLength: Int = 0) = EditText(this, null, 0, R.style.SettingsField).apply {
@@ -477,11 +746,12 @@ class MainActivity : AppCompatActivity() {
         val ordered = if (stacked) buttons else all
         ordered.forEach { (label, action) ->
             val main = !stacked && label == all.last().first
-            val button = pill(label, main) { action(box) }
+            val button = pill(label, main) { if (!box.busy) action(box) }
             row.addView(button, if (stacked) android.widget.LinearLayout.LayoutParams(fill, dp(48)).apply { if (row.childCount > 0) topMargin = dp(8) }
             else android.widget.LinearLayout.LayoutParams(wrap, dp(44)).apply { marginStart = dp(8) })
         }
         card.addView(row, android.widget.LinearLayout.LayoutParams(fill, wrap))
+        box.showBusy = { working -> row.alpha = if (working) 0.5f else 1f }
 
         dialog.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE)
         dialog.setContentView(card)
@@ -535,7 +805,7 @@ class MainActivity : AppCompatActivity() {
             // The typed name is the room's display name (spaces and all); the server gives the
             // room a plain name of its own, which is what the app then uses to reach it.
             lifecycleScope.launch {
-                val made = askRooms("-", "create=1", "", org.json.JSONObject().put("title", name).put("password", password).toString())
+                val made = askRooms("-", "create=1", accountKey(),org.json.JSONObject().put("title", name).put("password", password).toString())
                 when {
                     made == null -> say("Could not reach the server.")
                     made.first != 200 -> say(made.second.optString("error").ifEmpty { "The server did not create the room." })
@@ -602,7 +872,7 @@ class MainActivity : AppCompatActivity() {
                     .openConnection() as java.net.HttpURLConnection
                 connection.connectTimeout = 6000
                 connection.readTimeout = 10_000
-                if (password.isNotEmpty() && connection.url.protocol == "https") connection.setRequestProperty("X-Call-Key", password)
+                if (password.isNotEmpty()) connection.setRequestProperty("X-Call-Key", password)
                 try {
                     if (body != null) {
                         connection.requestMethod = "POST"
@@ -622,9 +892,13 @@ class MainActivity : AppCompatActivity() {
     /** Asks the server whether this phone is on its network, and shows or hides what depends on it. */
     private fun checkServerNetwork() {
         lifecycleScope.launch {
-            onServerNetwork = askRooms("-", "home=1", "")?.second?.optBoolean("home") == true
+            refreshAccount()
+            googleClientId = askRooms("-", "google=1", "")?.second?.optString("clientId").orEmpty()
+            // (Whether this phone may create and manage rooms: the server goes by the signed-in
+            // account, an admin's, and no longer by being on its network once its owner is set up.)
+            onServerNetwork = askRooms("-", "home=1", accountKey())?.second?.optBoolean("home") == true
             // There the list shows every room on the server, not only those this phone has joined.
-            val all = if (onServerNetwork) askRooms("-", "rooms=1", "")?.second?.optJSONArray("rooms") else null
+            val all = if (onServerNetwork) askRooms("-", "rooms=1", accountKey())?.second?.optJSONArray("rooms") else null
             serverRooms = List(all?.length() ?: 0) { index ->
                 all!!.getJSONObject(index).let {
                     setRoomTitle(it.optString("name"), it.optString("title"))
@@ -2168,6 +2442,7 @@ class MainActivity : AppCompatActivity() {
             orientation = android.widget.LinearLayout.VERTICAL
             tag = message.id
         }
+        if (message.info) infoIds.add(message.id)
         // A like stands on its own without a bubble, as large as it was held to, and is shown as
         // the app's own drawing of it.
         val like = !message.info && !message.deleted && message.fileId.isEmpty() && message.text in LIKES
@@ -2187,21 +2462,27 @@ class MainActivity : AppCompatActivity() {
             }
         } else if (picture) {
             // A picture shows in the chat itself, once fetched; its name stands in until then.
-            android.widget.ImageView(this).apply {
+            // The bubble is a thin coloured frame; the picture inside has its own round corners,
+            // a little tighter, so the frame is the same width all the way round.
+            android.widget.FrameLayout(this).apply {
                 contentDescription = message.fileName
-                adjustViewBounds = true
-                maxWidth = dp(220)
-                maxHeight = dp(220)
-                minimumWidth = dp(64)
-                minimumHeight = dp(64)
                 setBackgroundResource(if (mine) R.drawable.bubble_mine else R.drawable.bubble_other)
                 setPadding(dp(4), dp(4), dp(4), dp(4))
                 setOnClickListener { openPicture(message) }
+                val picture = android.widget.ImageView(context).apply {
+                    adjustViewBounds = true
+                    maxWidth = dp(220)
+                    maxHeight = dp(220)
+                    minimumWidth = dp(64)
+                    minimumHeight = dp(64)
+                    roundCorners(this, 16)
+                }
+                addView(picture, android.widget.FrameLayout.LayoutParams(wrap, wrap))
                 val url = chatUrl()
                 if (url != null) {
                     lifecycleScope.launch {
                         ChatFiles.picture(url, message.fileId)?.let {
-                            setImageBitmap(it)
+                            picture.setImageBitmap(it)
                             chatScroll.post { chatScroll.fullScroll(View.FOCUS_DOWN) }
                         }
                     }
@@ -2215,6 +2496,7 @@ class MainActivity : AppCompatActivity() {
                 setPadding(dp(4), dp(4), dp(4), dp(4))
                 contentDescription = "Video: ${message.fileName}"
                 val still = android.widget.ImageView(context).apply {
+                    roundCorners(this, 16)
                     adjustViewBounds = true
                     maxWidth = dp(220)
                     maxHeight = dp(260)
@@ -2569,7 +2851,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun onChatState(state: ChatClient.State) {
         val line = findViewById<TextView>(R.id.chatTyping)
-        val others = state.typing.filter { it != myName }
+        val others = if (state.typingByDevice) state.typing else state.typing.filter { it != myName }
         line.removeCallbacks(hideTyping)
         line.visibility = if (others.isEmpty()) View.GONE else View.VISIBLE
         if (others.isNotEmpty()) {
@@ -2579,8 +2861,12 @@ class MainActivity : AppCompatActivity() {
         // "Seen by …" stands under the last message each of the others has had on screen.
         val holders = (0 until chatMessages.childCount).mapNotNull { chatMessages.getChildAt(it) as? android.widget.LinearLayout }
         holders.forEach { holder -> holder.findViewWithTag<View>("seen")?.let { holder.removeView(it) } }
-        state.seen.entries.filter { it.key != myName }.groupBy({ it.value }, { it.key }).forEach { (id, names) ->
-            val holder = holders.firstOrNull { it.tag == id } ?: return@forEach
+        // (Under the last real message at or before the place read to: words, a picture, a video
+        // or a file, never a small notice such as "joined the room", which has no room for it.)
+        val real = holders.filter { val id = it.tag as? Long; id != null && id !in infoIds }
+        state.seen.entries.filter { state.typingByDevice || it.key != myName }
+            .groupBy({ read -> real.lastOrNull { (it.tag as Long) <= read.value } }, { it.key }).forEach { (holder, names) ->
+            if (holder == null) return@forEach
             holder.addView(TextView(this).apply {
                 tag = "seen"
                 text = "Seen by ${names.joinToString(", ")}"
@@ -2597,6 +2883,18 @@ class MainActivity : AppCompatActivity() {
     /** The newest message shown, and the newest the server has been told this person has seen. */
     private var lastShownId = 0L
     private var readSent = 0L
+
+    /** Cuts [view]'s corners round, to a radius of [radiusDp]. */
+    private fun roundCorners(view: View, radiusDp: Int) {
+        val radius = radiusDp * resources.displayMetrics.density
+        view.outlineProvider = object : android.view.ViewOutlineProvider() {
+            override fun getOutline(v: View, outline: android.graphics.Outline) { outline.setRoundRect(0, 0, v.width, v.height, radius) }
+        }
+        view.clipToOutline = true
+    }
+
+    /** The ids of the small notices in the chat ("joined the room"); a "Seen by" line never goes under one. */
+    private val infoIds = HashSet<Long>()
 
     /**
      * Once the chat is really on screen: tells the server how far this person has read, and
@@ -3900,8 +4198,13 @@ class MainActivity : AppCompatActivity() {
                 android.widget.LinearLayout.LayoutParams.MATCH_PARENT,
                 (resources.displayMetrics.heightPixels - dp(300)).coerceAtLeast(dp(240)),
             ).apply { bottomMargin = dp(12) }
-            // "home" is the name the home network gives the server.
-            loadUrl("http://home/admin?card=1&room=${java.net.URLEncoder.encode(room, "UTF-8")}")
+            // The admin page sits beside the call page (under /call at the public address). It
+            // asks the app for the signed-in account's key, which is what the server goes by.
+            val key = accountKey()
+            addJavascriptInterface(object { @android.webkit.JavascriptInterface fun key(): String = key }, "X6Admin")
+            val server = serverInput.text.toString().trim()
+            val admin = CallAddress.site(server) + if (CallAddress.isPublic(server)) "/call/admin" else "/admin"
+            loadUrl("$admin?card=1&room=${java.net.URLEncoder.encode(room, "UTF-8")}")
         }
         val box = appDialog("Manage room", null, listOf(page), listOf("Done" to { box: AppDialog -> box.dialog.dismiss() }))
         // Renamed or deleted there, perhaps: the list is asked for again.
@@ -3910,6 +4213,13 @@ class MainActivity : AppCompatActivity() {
 
     private fun showSetup(show: Boolean) {
         if (show) showPermissions()
+        findViewById<android.widget.Button>(R.id.signOutButton).apply {
+            visibility = if (accountKey().isNotEmpty()) View.VISIBLE else View.GONE
+            // Set here: the theme's button takes its tint from the app's own attribute and
+            // ignores android:backgroundTint in the layout.
+            backgroundTintList = ColorStateList.valueOf(Color.rgb(0xFF, 0x3B, 0x30))
+            setOnClickListener { showSetup(false); signOut() }
+        }
         if (!show && setupPanel.visibility == View.VISIBLE) applyName()
         setupPanel.visibility = if (show) View.VISIBLE else View.GONE
         setupScrim.visibility = setupPanel.visibility

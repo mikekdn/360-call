@@ -267,7 +267,7 @@ playbackTrustedProxies: []
 # Global settings -> RTSP server
 
 # Enable the RTSP server, which allows to publish and read streams with the RTSP protocol.
-rtsp: true
+rtsp: false
 # Enabled RTSP transport protocols. The handshake is always performed with TCP.
 rtspTransports: [udp, multicast, tcp]
 # Use secure protocol variants (RTSPS, SRTP, SRTCP).
@@ -314,7 +314,7 @@ rtspTrustedProxies: []
 # Global settings -> RTMP server
 
 # Enable the RTMP server, which allows to publish and read streams with the RTMP protocol.
-rtmp: true
+rtmp: false
 # Use the secure protocol variant (RTMPS).
 # Available values are "no", "strict", "optional".
 rtmpEncryption: "no"
@@ -338,7 +338,7 @@ rtmpTrustedProxies: []
 # Global settings -> HLS server
 
 # Enable the HLS server, which allows to read streams with the HLS protocol.
-hls: true
+hls: false
 # Address of the TCP/HTTP listener.
 hlsAddress: :8888
 # Enable HTTPS.
@@ -403,7 +403,9 @@ hlsCDNSecret: ""
 # Enable the WebRTC server, which allows to publish and read streams with the WebRTC protocol.
 webrtc: true
 # Address of the WebRTC TCP/HTTP listener.
-webrtcAddress: :8889
+# (This PC only: calls are set up through the page server, under /media, which asks for the
+# room's password or a sign-in first. Nothing on the home network reaches this port directly.)
+webrtcAddress: 127.0.0.1:8889
 # Enable HTTPS.
 # This covers only the WebRTC handshake, while WebRTC streams
 # are always encrypted with a key that is exchanged during the WebRTC handshake.
@@ -463,7 +465,7 @@ webrtcTrackGatherTimeout: 2s
 # Global settings -> SRT server
 
 # Enable the SRT server, which allows to publish and read streams with the SRT protocol.
-srt: true
+srt: false
 # Address of the UDP/SRT listener.
 srtAddress: :8890
 # Minimum latency of SRT connections, applied to both publishers and readers.

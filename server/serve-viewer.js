@@ -68,6 +68,11 @@ const makeRoomId = () => crypto.randomBytes(8).toString('hex');
 // The https program (Caddy) marks what it passes on; nothing from outside reaches this server
 // any other way, because only Caddy's port is open on the router.
 const cameFromOutside = (req) => 'x-forwarded-for' in req.headers;
+/** True for this PC itself asking this server directly (not through Caddy, not from another device). */
+function fromThisPc(req) {
+  const from = (req.socket.remoteAddress || '').replace(/^::ffff:/, '');
+  return !cameFromOutside(req) && (from === '::1' || /^127\./.test(from));
+}
 
 // What a shared link carries after its #k=: the room's permanent id and its link key, in one. The
 // link names no room, so it goes on working when the room is renamed, and says nothing of the
@@ -142,9 +147,304 @@ function readJson(req) {
 const digest = (text) => crypto.createHash('sha256').update(String(text)).digest();
 const same = (a, b) => crypto.timingSafeEqual(digest(a), digest(b));
 
+// ---------------------------------------------------------------------------------------------
+// Accounts. Someone outside the home network may register a name and a password; nothing comes
+// of it until the owner approves the account on the admin page and ticks the rooms it may open.
+// Signing in gives a long random token, which the page or app then sends as its call key
+// ("u.<token>") for those rooms, so taking a room away from someone works at once. Kept in
+// users.json beside this file: passwords as scrypt hashes, tokens as SHA-256 hashes, never plain.
+// Room passwords and shared links go on working beside this.
+// ---------------------------------------------------------------------------------------------
+const USERS_FILE = path.join(__dirname, 'users.json');
+const USER_NAME = /^[A-Za-z0-9][A-Za-z0-9 ._-]{1,29}$/; // 2 to 30: letters, digits, space . _ -
+const USER_PASSWORD_MIN = 8;
+const USER_TOKENS_MAX = 10; // devices signed in at once; the oldest is signed out beyond that
+const USERS_PENDING_MAX = 50; // registrations waiting for the owner
+const REGISTER_PER_HOUR = 5; // per address
+let users = {};
+try { users = JSON.parse(fs.readFileSync(USERS_FILE, 'utf8')) || {}; } catch { users = {}; }
+const saveUsers = () => fs.writeFileSync(USERS_FILE, JSON.stringify(users, null, 2) + '\n');
+const userKey = (name) => String(name).trim().replace(/\s+/g, ' ').toLowerCase();
+const hashPassword = (password, salt) => crypto.scryptSync(String(password), Buffer.from(salt, 'hex'), 32).toString('hex');
+const hashToken = (token) => digest(token).toString('hex');
+/** The approved account a call key of the form "u.<token>" belongs to, or null. */
+function userOfKey(sent) {
+  if (!sent.startsWith('u.') || sent.length < 30) return null;
+  const hashed = hashToken(sent.slice(2));
+  const found = Object.values(users).find((user) => user.approved && (user.tokens || []).includes(hashed));
+  return found || null;
+}
+/** The rooms an account may open, as the page and app list them. */
+const roomsOfUser = (user) => (isAdminUser(user) ? Object.keys(rooms) : (user.rooms || []).filter(roomExists)).map((name) => ({ name, title: titleOf(name) }));
+const registered = new Map(); // address -> times of its registrations in the last hour
+
+// Signing in with Google, beside names and passwords. The page or app gets an "ID token" from
+// Google for the person and sends it here; this checks that Google signed it, that it was made
+// for this installation's client ID (set on the admin page, kept in google.json), and that it is
+// still fresh. The first time, that makes an account waiting for approval, like registering.
+const GOOGLE_FILE = path.join(__dirname, 'google.json');
+const GOOGLE_CLIENT = /^[0-9]+-[a-z0-9]+\.apps\.googleusercontent\.com$/;
+const googleClientId = () => {
+  try { const kept = String(JSON.parse(fs.readFileSync(GOOGLE_FILE, 'utf8')).clientId || ''); return GOOGLE_CLIENT.test(kept) ? kept : ''; } catch { return ''; }
+};
+// The owner: the one Google address (google.json: adminEmail) whose sign-in may do what only the
+// owner may: open the admin page, see every room, create and manage rooms. Until that address
+// has signed in once, the home network keeps those rights (so the owner cannot be locked out
+// before Google sign-in is known to work); from then on, being at home gives nothing extra.
+// To go back: remove the owner's account on the admin page, or adminEmail from google.json.
+const ownerEmail = () => {
+  try { return String(JSON.parse(fs.readFileSync(GOOGLE_FILE, 'utf8')).adminEmail || '').trim().toLowerCase(); } catch { return ''; }
+};
+const isOwnerUser = (user) => { const owner = ownerEmail(); return Boolean(user && user.google && owner && String(user.email || '').toLowerCase() === owner); };
+const ownerReady = () => Object.values(users).some(isOwnerUser);
+// An admin: the owner, whose rights cannot be taken away, or an approved account an admin has
+// made an admin on the admin page (which any admin can undo).
+const isAdminUser = (user) => isOwnerUser(user) || Boolean(user && user.approved && user.admin);
+const isOwner = (req) => isAdminUser(userOfKey(String(req.headers[KEY_HEADER] || '')));
+const mayAdmin = (req) => isOwner(req) || (!ownerReady() && fromHome(req));
+let googleKeys = { at: 0, keys: [] }; // Google's public signing keys, fetched at most once an hour
+async function googleKey(kid) {
+  const fresh = () => googleKeys.keys.find((key) => key.kid === kid);
+  if (!fresh() && Date.now() - googleKeys.at > 60 * 1000) {
+    const answer = await fetch('https://www.googleapis.com/oauth2/v3/certs', { signal: AbortSignal.timeout(8000) });
+    if (answer.ok) googleKeys = { at: Date.now(), keys: (await answer.json()).keys || [] };
+  }
+  if (Date.now() - googleKeys.at > 60 * 60 * 1000) googleKeys.at = 0; // looked up afresh next time one is missing
+  return fresh() || null;
+}
+/** What a Google ID token says ({sub, email, name}), or null if it is not a good one for [clientId]. */
+async function readGoogleToken(token, clientId, findKey = googleKey) {
+  try {
+    const [head, body, signature] = String(token).split('.');
+    const header = JSON.parse(Buffer.from(head, 'base64url').toString());
+    const claims = JSON.parse(Buffer.from(body, 'base64url').toString());
+    if (header.alg !== 'RS256') return null;
+    const jwk = await findKey(header.kid);
+    if (!jwk) return null;
+    const signed = crypto.verify('RSA-SHA256', Buffer.from(`${head}.${body}`), crypto.createPublicKey({ key: jwk, format: 'jwk' }), Buffer.from(signature, 'base64url'));
+    const now = Date.now() / 1000;
+    const good = signed && clientId && claims.aud === clientId
+      && (claims.iss === 'https://accounts.google.com' || claims.iss === 'accounts.google.com')
+      && Number(claims.exp) > now && Number(claims.iat || 0) < now + 300
+      && claims.sub && claims.email && claims.email_verified !== false && claims.email_verified !== 'false';
+    return good ? { sub: String(claims.sub), email: tidy(claims.email, 120), name: tidy(claims.name || claims.email, 60) } : null;
+  } catch { return null; }
+}
+
+// Sending mail, for password resets. The server signs in to a mail account's SMTP server with
+// what the admin page saved in mail.json (host, port, user, password, from): port 465 is
+// encrypted from the start, any other port is upgraded with STARTTLS before the sign-in.
+const MAIL_FILE = path.join(__dirname, 'mail.json');
+const EMAIL = /^[^\s@<>"',;]+@[^\s@<>"',;]+\.[^\s@<>"',;]+$/;
+const mailSettings = () => {
+  try { const kept = JSON.parse(fs.readFileSync(MAIL_FILE, 'utf8')); return kept && kept.host && kept.user && kept.password ? kept : null; } catch { return null; }
+};
+function sendMail(to, subject, text) {
+  const mail = mailSettings();
+  if (!mail) return Promise.reject(new Error('Mail is not set up.'));
+  if (!EMAIL.test(to)) return Promise.reject(new Error('That is not an email address.'));
+  const tls = require('tls');
+  const port = Number(mail.port) || 465;
+  const from = EMAIL.test(mail.from || '') ? mail.from : mail.user;
+  const b64 = (value) => Buffer.from(String(value)).toString('base64');
+  return new Promise((resolve, reject) => {
+    let socket;
+    let buffer = '';
+    let waiting = null;
+    let over = false;
+    const fail = (problem) => {
+      if (over) return;
+      over = true;
+      try { socket.destroy(); } catch { /* already gone */ }
+      reject(problem instanceof Error ? problem : new Error(String(problem)));
+    };
+    const attach = (made) => {
+      socket = made;
+      made.setEncoding('utf8');
+      made.on('data', (chunk) => {
+        buffer += chunk;
+        // An answer is whole when its last line is "<code><space>…" (earlier lines have "<code>-").
+        const lines = buffer.split('\r\n');
+        if (lines.pop() !== '' || !/^\d{3} /.test(lines[lines.length - 1] || '')) return;
+        const answer = buffer;
+        buffer = '';
+        if (waiting) { const tell = waiting; waiting = null; tell(answer); }
+      });
+      made.on('error', fail);
+      made.setTimeout(20000, () => fail(new Error('The mail server did not answer.')));
+    };
+    const say = async (line, want) => {
+      const answer = new Promise((tell) => { waiting = tell; });
+      if (line !== null) socket.write(`${line}\r\n`);
+      const got = await answer;
+      if (!got.startsWith(String(want))) throw new Error(`The mail server said: ${got.trim().replace(/\s+/g, ' ').slice(0, 200)}`);
+    };
+    const talk = async () => {
+      await say(null, 220);
+      await say('EHLO localhost', 250);
+      if (port !== 465) {
+        await say('STARTTLS', 220);
+        socket.removeAllListeners('data');
+        attach(await new Promise((made, failed) => { const safe = tls.connect({ socket, servername: mail.host }, () => made(safe)); safe.on('error', failed); }));
+        await say('EHLO localhost', 250);
+      }
+      await say('AUTH LOGIN', 334);
+      await say(b64(mail.user), 334);
+      await say(b64(mail.password), 235);
+      await say(`MAIL FROM:<${from}>`, 250);
+      await say(`RCPT TO:<${to}>`, 250);
+      await say('DATA', 354);
+      const message = [
+        `From: 360 Call <${from}>`, `To: <${to}>`, `Subject: ${subject.replace(/[\r\n]+/g, ' ')}`, `Date: ${new Date().toUTCString()}`,
+        `Message-ID: <${crypto.randomBytes(12).toString('hex')}@${from.split('@')[1]}>`,
+        'MIME-Version: 1.0', 'Content-Type: text/plain; charset=utf-8', 'Content-Transfer-Encoding: 8bit', '',
+        ...String(text).split(/\r?\n/).map((line) => (line.startsWith('.') ? `.${line}` : line)),
+      ].join('\r\n');
+      await say(`${message}\r\n.`, 250);
+      over = true;
+      socket.end('QUIT\r\n');
+      resolve();
+    };
+    attach(port === 465 ? tls.connect({ host: mail.host, port, servername: mail.host }) : net.connect({ host: mail.host, port }));
+    talk().catch(fail);
+  });
+}
+const forgotBy = new Map(); // address -> times it asked for a password reset in the last hour
+const RESET_MS = 30 * 60 * 1000; // how long a reset link works
+
+/** The account requests: POST /chat/-?register=1 | signin=1 | gsignin=1 | signout=1, GET /chat/-?account=1 | google=1. */
+async function handleAccount(req, query, reply) {
+  const outside = !fromThisPc(req);
+  if (outside && shutOutFor(req)) return reply(429, { error: 'Too many wrong tries. Try again later.', wait: shutOutFor(req) });
+  // Whether signing in with Google is on, and the client ID the page and app ask Google with.
+  if (query.has('google')) return reply(200, { clientId: googleClientId() });
+  if (query.has('gsignin')) {
+    if (req.method !== 'POST') return reply(405, { error: 'not allowed' });
+    const clientId = googleClientId();
+    if (!clientId) return reply(400, { error: 'Signing in with Google is not set up on this server.' });
+    const sent = await new Promise((resolve) => { // (an ID token is longer than readJson allows)
+      let body = '';
+      req.on('data', (chunk) => { body += chunk; if (body.length > 8192) req.destroy(); });
+      req.on('end', () => { try { resolve(JSON.parse(body) || {}); } catch { resolve({}); } });
+      req.on('error', () => resolve({}));
+    });
+    const person = await readGoogleToken(sent.credential, clientId);
+    if (!person) return reply(401, { error: 'Google did not confirm that sign-in. Try again.' });
+    const key = `google:${person.sub}`;
+    if (!Object.prototype.hasOwnProperty.call(users, key)) {
+      if (Object.values(users).filter((user) => !user.approved).length >= USERS_PENDING_MAX) return reply(429, { error: 'Too many people are waiting to be approved. Try again later.' });
+      users[key] = { name: person.name, email: person.email, google: person.sub, approved: false, rooms: [], tokens: [], created: new Date().toISOString() };
+      saveUsers();
+      console.log(`Registration waiting for approval: ${person.name} (Google)`);
+    }
+    const user = users[key];
+    if (isOwnerUser(user) && !user.approved) { user.approved = true; console.log('The owner signed in with Google: admin rights now go with that sign-in, not the home network.'); }
+    if (!user.approved) return reply(403, { error: 'Your account is waiting to be approved. Sign in again once the owner has approved it.', pending: true });
+    const token = crypto.randomBytes(32).toString('base64url');
+    user.tokens = [...(user.tokens || []), hashToken(token)].slice(-USER_TOKENS_MAX);
+    saveUsers();
+    return reply(200, { name: user.name, key: `u.${token}`, rooms: roomsOfUser(user) });
+  }
+  if (query.has('account')) {
+    const user = userOfKey(String(req.headers[KEY_HEADER] || ''));
+    if (!user) return reply(401, { error: 'not signed in' });
+    return reply(200, { name: user.name, rooms: roomsOfUser(user), admin: isAdminUser(user) });
+  }
+  if (req.method !== 'POST') return reply(405, { error: 'not allowed' });
+  const asked = await readJson(req);
+  if (query.has('signout')) {
+    const hashed = hashToken(String(asked.token || '').replace(/^u\./, ''));
+    for (const user of Object.values(users)) user.tokens = (user.tokens || []).filter((token) => token !== hashed);
+    saveUsers();
+    return reply(200, {});
+  }
+  const name = String(asked.name || '').trim().replace(/\s+/g, ' ');
+  const password = String(asked.password || '');
+  const email = String(asked.email || '').trim().toLowerCase().slice(0, 120);
+  // "Forgot password?": a link that lets whoever reads that address's mail choose a new password,
+  // for half an hour. The answer is the same whether or not the address has an account. Where
+  // mail is not set up (or fails), the admin page shows that the person asked instead.
+  if (query.has('forgot')) {
+    const now = Date.now();
+    const address = callerOf(req);
+    const lately = (forgotBy.get(address) || []).filter((when) => now - when < 60 * 60 * 1000);
+    if (outside && lately.length >= 5) return reply(429, { error: 'Too many tries from here. Try again in an hour.' });
+    forgotBy.set(address, [...lately, now]);
+    const user = EMAIL.test(email) ? Object.values(users).find((one) => one.hash && String(one.email || '').toLowerCase() === email) : null;
+    const site = publicName();
+    const byMail = Boolean(mailSettings() && site);
+    if (user && !(user.reset && now - user.reset.asked < 2 * 60 * 1000)) {
+      const token = crypto.randomBytes(32).toString('base64url');
+      user.reset = { hash: hashToken(token), until: now + RESET_MS, asked: now };
+      const toldOwner = () => { user.resetAsked = new Date().toISOString(); saveUsers(); };
+      if (byMail) {
+        sendMail(user.email, '360 Call: choose a new password', [
+          `Hello ${user.name},`, '', 'Someone asked to reset the password of your 360 Call account. To choose a new one, open this link within 30 minutes:', '',
+          `https://${site}/call/#reset=${token}`, '', 'If that was not you, ignore this message: your password stays as it is.',
+        ].join('\n')).catch((problem) => { console.log(`Reset mail not sent: ${problem.message}`); toldOwner(); });
+      } else user.resetAsked = new Date().toISOString();
+      saveUsers();
+    }
+    return reply(200, { mail: byMail });
+  }
+  if (query.has('reset')) {
+    const hashed = hashToken(String(asked.token || ''));
+    const user = Object.values(users).find((one) => one.reset && one.reset.hash === hashed && one.reset.until > Date.now());
+    if (!user) {
+      if (outside) noteWrong(req, `reset:${asked.token}`);
+      return reply(400, { error: 'That reset link has expired or was already used. Ask for a new one.' });
+    }
+    if (password.length < USER_PASSWORD_MIN || password.length > 200) return reply(400, { error: `Use at least ${USER_PASSWORD_MIN} characters for the password.` });
+    user.salt = crypto.randomBytes(16).toString('hex');
+    user.hash = hashPassword(password, user.salt);
+    user.tokens = []; // signed out everywhere: whoever had the old password is out
+    delete user.reset;
+    delete user.resetAsked;
+    saveUsers();
+    return reply(200, { name: user.name });
+  }
+  if (query.has('register')) {
+    if (!USER_NAME.test(name)) return reply(400, { error: 'Use 2 to 30 letters or digits for the name (spaces, . _ and - are fine inside it).' });
+    if (!EMAIL.test(email)) return reply(400, { error: 'Type your email address. It is used only to reset a forgotten password.' });
+    if (Object.values(users).some((one) => one.hash && String(one.email || '').toLowerCase() === email)) return reply(409, { error: 'That email address already has an account.' });
+    if (password.length < USER_PASSWORD_MIN || password.length > 200) return reply(400, { error: `Use at least ${USER_PASSWORD_MIN} characters for the password.` });
+    if (Object.prototype.hasOwnProperty.call(users, userKey(name))) return reply(409, { error: 'That name is taken. Choose another.' });
+    const now = Date.now();
+    const address = callerOf(req);
+    const lately = (registered.get(address) || []).filter((when) => now - when < 60 * 60 * 1000);
+    if (outside && lately.length >= REGISTER_PER_HOUR) return reply(429, { error: 'Too many registrations from here. Try again in an hour.' });
+    if (Object.values(users).filter((user) => !user.approved).length >= USERS_PENDING_MAX) return reply(429, { error: 'Too many people are waiting to be approved. Try again later.' });
+    registered.set(address, [...lately, now]);
+    const salt = crypto.randomBytes(16).toString('hex');
+    users[userKey(name)] = { name, email, salt, hash: hashPassword(password, salt), approved: false, rooms: [], tokens: [], created: new Date().toISOString() };
+    saveUsers();
+    console.log(`Registration waiting for approval: ${name}`);
+    return reply(200, { pending: true });
+  }
+  if (query.has('signin')) {
+    // (An account made by signing in with Google has no password and cannot be signed in to this way.)
+    const user = Object.prototype.hasOwnProperty.call(users, userKey(name)) && users[userKey(name)].hash ? users[userKey(name)] : null;
+    // (Hashed against something even when there is no such account, so the two cases take as long.)
+    const right = same(hashPassword(password, user ? user.salt : '00'.repeat(16)), user ? user.hash : 'x');
+    if (!user || !right) {
+      if (outside) noteWrong(req, `${userKey(name)}:${password}`);
+      return reply(401, { error: 'Wrong name or password.' });
+    }
+    if (!user.approved) return reply(403, { error: 'This account is still waiting to be approved.', pending: true });
+    const token = crypto.randomBytes(32).toString('base64url');
+    user.tokens = [...(user.tokens || []), hashToken(token)].slice(-USER_TOKENS_MAX);
+    saveUsers();
+    return reply(200, { name: user.name, key: `u.${token}`, rooms: roomsOfUser(user) });
+  }
+  return reply(400, { error: 'not understood' });
+}
+
 function mayUse(req, roomName) {
   const room = Object.prototype.hasOwnProperty.call(rooms, roomName) ? rooms[roomName] : null;
   const sent = String(req.headers[KEY_HEADER] || '');
+  // Someone signed in to an approved account, in one of the rooms ticked for it.
+  const user = userOfKey(sent);
+  if (user) return Boolean(room) && (isAdminUser(user) || (user.rooms || []).includes(roomName));
   // Compare against something even when there is no such room, so the two cases look alike.
   const password = same(sent, room ? room.password : makePassword());
   // A shared link carries "<room id>.<link key>" (see shareKey), older ones the link key alone.
@@ -171,14 +471,15 @@ const WRONG_WINDOW_MS = 10 * 60 * 1000; // ...within this long
 const SHUT_OUT_MS = [60, 5 * 60, 15 * 60, 60 * 60].map((seconds) => seconds * 1000);
 const guessers = new Map(); // address -> { wrong: Map(digest -> when), until, times, seen }
 /** The caller's address as Caddy saw it (the last one in the header; earlier ones can be made up). */
-const callerOf = (req) => String(req.headers['x-forwarded-for'] || '').split(',').pop().trim() || 'unknown';
+// (Straight to this server, from the home network: the address the connection itself came from.)
+const callerOf = (req) => String(req.headers['x-forwarded-for'] || '').split(',').pop().trim() || (req.socket.remoteAddress || 'unknown').replace(/^::ffff:/, '');
 /** Seconds the caller still has to wait, or 0. */
 function shutOutFor(req) {
   const guesser = guessers.get(callerOf(req));
   return guesser && guesser.until > Date.now() ? Math.ceil((guesser.until - Date.now()) / 1000) : 0;
 }
-function noteWrong(req) {
-  const sent = String(req.headers[KEY_HEADER] || '');
+function noteWrong(req, guess) {
+  const sent = guess === undefined ? String(req.headers[KEY_HEADER] || '') : String(guess);
   if (sent === '') return; // asking without a password is not a guess
   const now = Date.now();
   const address = callerOf(req);
@@ -190,6 +491,7 @@ function noteWrong(req) {
   if (guesser.wrong.size < WRONG_ALLOWED) return;
   guesser.until = now + SHUT_OUT_MS[Math.min(guesser.times, SHUT_OUT_MS.length - 1)];
   guesser.times += 1;
+  console.log(`Shut out for wrong passwords: ${address} (time ${guesser.times}), last on ${(req.url || '').split('?')[0]}`);
   guesser.wrong.clear();
   console.log(`Too many wrong passwords from ${address}: shut out for ${Math.round((guesser.until - now) / 60000)} min`);
 }
@@ -201,7 +503,9 @@ setInterval(() => {
 
 /** True if the request was turned away: no such room, or neither its password nor its link key. */
 function refused(req, res, roomName) {
-  if (!cameFromOutside(req)) return false;
+  // Only this PC itself, asking this server directly, gets in with nothing. A phone or PC on the
+  // home network is asked like anyone else, whether it comes by the https address or straight here.
+  if (fromThisPc(req)) return false;
   const wait = shutOutFor(req);
   if (wait) {
     res.writeHead(429, {
@@ -393,7 +697,11 @@ const roomState = (room) => {
   const now = Date.now();
   room.typing = room.typing || {};
   room.seen = room.seen || {};
+  room.seers = room.seers || [];
   for (const name of Object.keys(room.typing)) if (now - room.typing[name] > TYPING_MS) delete room.typing[name];
+  // The same, by device ("typers": name and the device's mark, see madeBy), so that a page or
+  // phone leaves out only its own writing and still shows the same person's other device.
+  room.typers = (room.typers || []).filter((typer) => now - typer.time <= TYPING_MS);
   // Raised hands (name -> when; they fall by themselves after HAND_MS) and quick reactions over
   // the video (shown once by each follower, by id; forgotten after BURST_MS):
   //   POST /chat/<room>?wave=1   {"name", "hand": true|false}  or  {"name", "emoji"}
@@ -405,7 +713,7 @@ const roomState = (room) => {
   const screen = room.screen
     ? { name: room.screen.name, place: room.screen.place, by: room.screen.by, asking: room.screen.asking ? room.screen.asking.name : null, controller: room.screen.controller ? room.screen.controller.name : null }
     : null;
-  return { typing: Object.keys(room.typing), seen: room.seen, hands: Object.keys(room.hands), bursts: room.bursts, screen };
+  return { typing: Object.keys(room.typing), typers: room.typers.map(({ name, by }) => ({ name, by })), seen: room.seen, seers: room.seers, hands: Object.keys(room.hands), bursts: room.bursts, screen };
 };
 // Remote control of a phone that shares its screen from the app. The phone says it is sharing;
 // one other person asks; the phone's owner allows that one person (by their device's mark), and
@@ -794,7 +1102,7 @@ function handleChat(req, res, roomName, query) {
 
   // A shared link names no room: the page sends the link's key and is told which room it opens.
   // (These two also answer to a password or key, so guessing through them is slowed the same way.)
-  const guessing = (query.has('whichRoom') || query.has('find')) && cameFromOutside(req) && !fromHome(req);
+  const guessing = (query.has('whichRoom') || query.has('find')) && !fromThisPc(req);
   if (guessing && shutOutFor(req)) {
     res.setHeader('Retry-After', String(shutOutFor(req)));
     return reply(429, { error: 'too many wrong passwords', wait: shutOutFor(req) });
@@ -805,26 +1113,28 @@ function handleChat(req, res, roomName, query) {
     if (!found && guessing) noteWrong(req);
     return found ? reply(200, { room: found }) : reply(404, { error: 'no such link' });
   }
+  if (['register', 'signin', 'gsignin', 'google', 'signout', 'account', 'forgot', 'reset'].some((word) => query.has(word))) return handleAccount(req, query, reply);
   if (query.has('kit')) return handleKit(req, res, query, reply);
-  // Whether this phone is on the home network, and so may create and rename rooms.
-  if (query.has('home')) return reply(200, { home: fromHome(req) });
+  // Whether this page or phone may create and manage rooms: the owner's sign-in (see mayAdmin).
+  // (Still called "home": it used to go by the home network, and older apps ask for it by that name.)
+  if (query.has('home')) return reply(200, { home: mayAdmin(req) });
   // On the home network the list of rooms shows every room there is, each with what opens it
   // (the admin page, which also only answers there, shows the same).
   if (query.has('rooms')) {
-    if (!fromHome(req)) return reply(403, { error: 'Only on the same network as the server.' });
+    if (!mayAdmin(req)) return reply(403, { error: 'Only for the owner.' });
     return reply(200, { rooms: Object.keys(rooms).map((name) => ({ name, title: titleOf(name), password: rooms[name].password })) });
   }
   // Joining by typing a room's name: people type the display name, which may have spaces; this
   // says which room that is. Only to whoever also has its password (or is on the home network).
   if (query.has('find')) {
     const found = roomCalled(tidyTitle(query.get('find')));
-    const allowed = found && (fromHome(req) || same(String(req.headers[KEY_HEADER] || ''), rooms[found].password));
+    const allowed = found && (mayAdmin(req) || same(String(req.headers[KEY_HEADER] || ''), rooms[found].password));
     if (!allowed && guessing) noteWrong(req);
     return allowed ? reply(200, { room: found, title: titleOf(found) }) : reply(404, { error: 'no such room' });
   }
   if (query.has('create')) {
     if (req.method !== 'POST') return reply(405, { error: 'not allowed' });
-    if (!fromHome(req)) return reply(403, { error: 'Rooms can only be created from the same network as the server.' });
+    if (!mayAdmin(req)) return reply(403, { error: 'Only the owner can create rooms.' });
     return readJson(req).then((asked) => {
       // Asked for as "-", the room is given a plain name of its own (an id such as "r4k7m2xq")
       // and is known to people by the display name that was typed.
@@ -882,11 +1192,27 @@ function handleChat(req, res, roomName, query) {
         } else return reply(400, { error: 'no such reaction' });
         wakeAll(room);
       } else if (query.has('typing')) {
-        if (asked.stop) delete room.typing[name]; else room.typing[name] = Date.now();
+        const by = madeBy(asked.key);
+        room.typers = room.typers.filter((typer) => !(typer.name === name && typer.by === by));
+        if (asked.stop) {
+          if (!room.typers.some((typer) => typer.name === name)) delete room.typing[name];
+        } else {
+          room.typing[name] = Date.now();
+          room.typers.push({ name, by, time: Date.now() });
+        }
         wakeAll(room);
       } else {
         const id = Number(query.get('seen'));
-        if (id > (room.seen[name] || 0) && room.messages.some((m) => m.id === id)) { room.seen[name] = id; wakeAll(room); }
+        if (!room.messages.some((m) => m.id === id)) return reply(200, {});
+        // By name (older apps), and by device ("seers"), so that the same person's other
+        // phone or page counts as someone who has seen it.
+        const by = madeBy(asked.key);
+        const seer = room.seers.find((one) => one.name === name && one.by === by);
+        let news = false;
+        if (!seer) { room.seers.push({ name, by, id }); news = true; } else if (id > seer.id) { seer.id = id; news = true; }
+        if (id > (room.seen[name] || 0)) { room.seen[name] = id; news = true; }
+        if (room.seers.length > 200) room.seers.splice(0, room.seers.length - 200);
+        if (news) wakeAll(room);
       }
       return reply(200, {});
     });
@@ -1024,7 +1350,9 @@ function handleChat(req, res, roomName, query) {
       // (kind "ring" is someone calling the room: the others' phones and pages ring for it.)
       const by = madeBy(posted.key);
       if (by && message.kind !== 'info') message.by = by;
-      if (room.typing) delete room.typing[name]; // sent: no longer writing
+      // Sent: this device is no longer writing (the same person's other device still may be).
+      room.typers = (room.typers || []).filter((typer) => !(typer.name === name && typer.by === by));
+      if (room.typing && !room.typers.some((typer) => typer.name === name)) delete room.typing[name];
       // A reply carries a short copy of what it answers ("reply": that message's id when
       // posting), so that it can be shown above the reply even once the original has scrolled away.
       const answered = posted.reply && room.messages.find((m) => m.id === Number(posted.reply) && m.kind !== 'info' && !m.deleted);
@@ -1336,6 +1664,16 @@ async function adminState() {
       };
     })(),
     rooms: [...shown.values()].sort((a, b) => a.name.localeCompare(b.name)),
+    // Accounts: those waiting for approval first, then by name.
+    googleClientId: googleClientId(), ownerEmail: ownerEmail(), ownerReady: ownerReady(),
+    mail: (() => {
+      try { const kept = JSON.parse(fs.readFileSync(MAIL_FILE, 'utf8')) || {}; return { host: kept.host || '', port: kept.port || 465, user: kept.user || '', from: kept.from || '', ready: Boolean(mailSettings()) }; } catch { return { host: '', port: 465, user: '', from: '', ready: false }; }
+    })(),
+    users: Object.entries(users).map(([id, user]) => ({
+      id, email: user.email || '', google: Boolean(user.google), owner: isOwnerUser(user), admin: isAdminUser(user), resetAsked: Boolean(user.resetAsked),
+      name: user.name, approved: Boolean(user.approved), rooms: (user.rooms || []).filter(roomExists),
+      created: user.created || '', devices: (user.tokens || []).length,
+    })).sort((a, b) => (a.approved - b.approved) || a.name.localeCompare(b.name)),
     // Addresses shut out just now for too many wrong passwords (see noteWrong).
     blocked: [...guessers].filter(([, guesser]) => guesser.until > Date.now())
       .map(([address, guesser]) => ({ address, minutes: Math.ceil((guesser.until - Date.now()) / 60000), times: guesser.times })),
@@ -1492,14 +1830,17 @@ async function handleAdmin(req, res, urlPath) {
     'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store',
   }).end(JSON.stringify(body));
 
-  if (!isThisPc(req)) return res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' }).end('Not found');
-
+  // The page itself holds nothing private and is served to this PC, the home network and (under
+  // /call/admin) the https address; everything it asks for needs the owner's sign-in, or, until
+  // the owner has signed in with Google once, the home network (see mayAdmin).
+  if (!isThisPc(req) && !cameFromOutside(req)) return res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' }).end('Not found');
   if (req.method === 'GET' && (urlPath === '/admin' || urlPath === '/admin/')) {
     return fs.readFile(path.join(__dirname, 'admin.html'), (error, data) => {
       if (error) return res.writeHead(500).end('admin.html is missing');
       res.writeHead(200, { 'Content-Type': TYPES['.html'], 'Cache-Control': 'no-store' }).end(data);
     });
   }
+  if (!isOwner(req) && (ownerReady() || !isThisPc(req))) return reply(401, { error: 'Only for the owner.', owner: true });
   if (req.method === 'GET' && urlPath === '/admin/state') return reply(200, await adminState());
   // The developer kit's files, as downloads: /admin/kit/brief, /admin/kit/page, /admin/kit/server
   if (req.method === 'GET' && urlPath.startsWith('/admin/kit/')) {
@@ -1537,6 +1878,61 @@ async function handleAdmin(req, res, urlPath) {
   }
   // Lets an address that was shut out for wrong passwords try again at once, and forgets its
   // earlier lockouts (so the next one starts short again).
+  // Accounts: {"user", "rooms": [...]} approves the account (if it was waiting) and sets the
+  // rooms it may open; "remove" deletes it (also how a registration is declined); "signout"
+  // signs it out everywhere; "password" sets a new password for someone who forgot theirs.
+  // The client ID that switches on "Sign in with Google" (from the owner's Google Cloud project);
+  // empty switches it off.
+  if (urlPath === '/admin/google') {
+    const clientId = asked.clientId === undefined ? googleClientId() : String(asked.clientId || '').trim();
+    if (clientId && !GOOGLE_CLIENT.test(clientId)) return reply(400, { error: 'That is not a Google client ID. It ends in .apps.googleusercontent.com' });
+    // The owner's Google address (see mayAdmin); empty gives the home network its rights back.
+    const adminEmail = asked.adminEmail === undefined ? ownerEmail() : String(asked.adminEmail || '').trim().toLowerCase();
+    if (adminEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(adminEmail)) return reply(400, { error: 'That is not an email address.' });
+    // (Set once, when the server is set up: after the owner has signed in it is changed only in google.json on this PC.)
+    if (adminEmail !== ownerEmail() && ownerReady()) return reply(400, { error: 'The owner is already set up and cannot be changed here.' });
+    fs.writeFileSync(GOOGLE_FILE, JSON.stringify({ clientId, adminEmail }, null, 2) + '\n');
+    return reply(200, {});
+  }
+  // The mail account that sends password-reset links. The password is kept (mail.json) and
+  // never sent back to the page; left empty here, the one already kept stays.
+  if (urlPath === '/admin/mail') {
+    const old = (() => { try { return JSON.parse(fs.readFileSync(MAIL_FILE, 'utf8')) || {}; } catch { return {}; } })();
+    const mail = { host: tidy(asked.host, 120), port: Number(asked.port) || 465, user: tidy(asked.user, 120), from: tidy(asked.from, 120), password: String(asked.password || '') || old.password || '' };
+    if (mail.host && !/^[a-z0-9.-]+$/i.test(mail.host)) return reply(400, { error: 'That is not a mail server name.' });
+    if (mail.from && !EMAIL.test(mail.from)) return reply(400, { error: 'The "from" address is not an email address.' });
+    fs.writeFileSync(MAIL_FILE, JSON.stringify(mail, null, 2) + '\n');
+    return reply(200, {});
+  }
+  if (urlPath === '/admin/mail-test') {
+    return sendMail(String(asked.to || '').trim(), '360 Call: test message', 'Mail from your 360 Call server is working. Password-reset links will be sent this way.')
+      .then(() => reply(200, {}), (problem) => reply(400, { error: problem.message }));
+  }
+  if (urlPath === '/admin/user') {
+    const key = Object.prototype.hasOwnProperty.call(users, String(asked.id || '')) ? String(asked.id) : userKey(asked.user);
+    const user = Object.prototype.hasOwnProperty.call(users, key) ? users[key] : null;
+    if (!user) return reply(404, { error: 'There is no such account any more.' });
+    if (isOwnerUser(user) && (asked.remove || asked.admin !== undefined)) return reply(400, { error: 'The owner cannot be removed, and stays an admin.' });
+    if (asked.remove) delete users[key];
+    else if (asked.admin !== undefined) {
+      if (!user.approved) return reply(400, { error: 'Approve the account first.' });
+      user.admin = Boolean(asked.admin);
+    } else if (asked.signout) user.tokens = [];
+    else if (asked.password !== undefined) {
+      if (user.google) return reply(400, { error: 'This account signs in with Google and has no password here.' });
+      if (typed.length < USER_PASSWORD_MIN) return reply(400, { error: `Use at least ${USER_PASSWORD_MIN} characters for the password.` });
+      user.salt = crypto.randomBytes(16).toString('hex');
+      user.hash = hashPassword(typed, user.salt);
+      user.tokens = [];
+      delete user.reset;
+      delete user.resetAsked;
+    } else {
+      user.approved = true;
+      user.rooms = (Array.isArray(asked.rooms) ? asked.rooms : user.rooms || []).map(String).filter(roomExists);
+    }
+    saveUsers();
+    return reply(200, {});
+  }
   if (urlPath === '/admin/unblock') {
     guessers.delete(String(asked.address || ''));
     return reply(200, {});
@@ -1605,6 +2001,8 @@ async function handleAdmin(req, res, urlPath) {
     fs.rmSync(filesDir(roomName), { recursive: true, force: true });
     delete rooms[roomName];
     saveRooms();
+    for (const user of Object.values(users)) user.rooms = (user.rooms || []).filter((name) => name !== roomName);
+    saveUsers();
     await disconnectRoom(roomName);
     clearChat(roomName);
     // (The room's entry stays until its emptied chat has been taken off the disk.)
