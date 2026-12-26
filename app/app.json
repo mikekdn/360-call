@@ -1,0 +1,94 @@
+{
+  "expo": {
+    "name": "360 Call",
+    "slug": "call360",
+    "version": "0.2.0",
+    "orientation": "default",
+    "icon": "./assets/icon.png",
+    "userInterfaceStyle": "dark",
+    "backgroundColor": "#10142B",
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "app.x6call.trial",
+      "infoPlist": {
+        "UIBackgroundModes": [
+          "audio"
+        ],
+        "NSAppTransportSecurity": {
+          "NSAllowsLocalNetworking": true
+        },
+        "NSLocalNetworkUsageDescription": "To reach a 360 Call server on your own network.",
+        "NSMotionUsageDescription": "To look around the 360 view by moving the phone."
+      }
+    },
+    "android": {
+      "package": "app.x6call.trial",
+      "adaptiveIcon": {
+        "backgroundColor": "#76e0fa",
+        "foregroundImage": "./assets/android-icon-foreground.png"
+      },
+      "blockedPermissions": [
+        "android.permission.SYSTEM_ALERT_WINDOW"
+      ]
+    },
+    "plugins": [
+      [
+        "@config-plugins/react-native-webrtc",
+        {
+          "cameraPermission": "To share your camera in a call.",
+          "microphonePermission": "To talk in a call."
+        }
+      ],
+      [
+        "expo-build-properties",
+        {
+          "android": {
+            "usesCleartextTraffic": true,
+            "minSdkVersion": 29
+          }
+        }
+      ],
+      "expo-secure-store",
+      "expo-asset",
+      [
+        "expo-audio",
+        {
+          "microphonePermission": "To talk in a call and record voice messages."
+        }
+      ],
+      "expo-video",
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "To send pictures and videos in the chat.",
+          "cameraPermission": "To share your camera in a call and send photos.",
+          "microphonePermission": "To talk in a call and record voice messages."
+        }
+      ],
+      [
+        "expo-notifications",
+        {
+          "color": "#0A84FF"
+        }
+      ],
+      "expo-web-browser",
+      [
+        "expo-navigation-bar",
+        {
+          "enforceContrast": false,
+          "style": "light"
+        }
+      ],
+      "./plugins/small-window.js",
+      [
+        "expo-camera",
+        {
+          "cameraPermission": "To share your camera in a call, send photos and scan codes.",
+          "microphonePermission": "To talk in a call and record voice messages.",
+          "recordAudioAndroid": true
+        }
+      ],
+      "expo-background-task"
+    ]
+  }
+}

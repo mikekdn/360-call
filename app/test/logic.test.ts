@@ -1,0 +1,182 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+
+import { readRoomLink, readServer } from '../src/core/address';
+import { addOlder, follow, load } from '../src/core/chatLog';
+import { LookAround, MotionAim, SharedLook } from '../src/core/look';
+import { opens } from '../src/core/childLock';
+import { ACROSS, DOWN, Follower, isBlack, shortTurn, whereItMoves } from '../src/core/movement';
+
+const near = (a: number, b: number, by = 1e-6) => assert.ok(Math.abs(a - b) <= by, `${a} is not ${b}`);
+
+test('server addresses', () => {
+  const cases: [string, string | null][] = [
+    ['call.example.org', 'https://call.example.org'],
+    [' https://Call.Example.org/call/ ', 'https://call.example.org'],
+    ['http://call.example.org', 'https://call.example.org'], // a public name is never reached in the clear
+    ['call.example.org:443', 'https://call.example.org'],
+    ['192.168.1.50', 'http://192.168.1.50:8080'],
+    ['http://192.168.1.50:9000/?room=x6', 'http://192.168.1.50:9000'],
+    ['home', 'http://home:8080'],
+    ['home-pc.local', 'http://home-pc.local:8080'],
+    ['', null], ['two words', null], ['https://user:secret@call.example.org', null], ['a%40b.com', null], ['http://', null], ['::', null],
+  ];
+  for (const [typed, site] of cases) assert.equal(readServer(typed), site, typed);
+});
+
+test('room links', () => {
+  const key = '0123456789abcdef.AbC-_123';
+  assert.deepEqual(readRoomLink(`Join us: https://call.example.org/call/#k=${key} tonight`), { server: 'https://call.example.org', room: null, key });
+  assert.deepEqual(readRoomLink('https://call.example.org/call/?room=x6#k=a%2Bb'), { server: 'https://call.example.org', room: 'x6', key: 'a+b' });
+  assert.deepEqual(readRoomLink('http://192.168.1.50:8080/?room=x6'), { server: 'http://192.168.1.50:8080', room: 'x6', key: '' });
+  assert.equal(readRoomLink('https://call.example.org/call/'), null);
+  assert.equal(readRoomLink('hello'), null);
+});
+
+test('dragging, pinching and gliding', () => {
+  const view = new LookAround();
+  view.drag(100, 0, 900);
+  near(view.yaw, (-100 * (Math.PI / 2)) / 900);
+  view.drag(0, 100_000, 900);
+  near(view.pitch, Math.PI / 2 - 0.01);
+  view.pinch(2);
+  assert.equal(view.fov, 45);
+  view.pinch(100);
+  assert.equal(view.fov, 30);
+  view.pinch(0.01);
+  assert.equal(view.fov, 120);
+  view.yaw = 3;
+  for (let n = 0; n < 200; n++) view.glide({ yaw: -3, pitch: 0.5 });
+  near(view.yaw, 2 * Math.PI - 3); // the short way round
+  near(view.pitch, 0.5);
+});
+
+test('looking around by moving the phone', () => {
+  const view = new LookAround();
+  Object.assign(view, { yaw: 1, pitch: 0.2 });
+  const motion = new MotionAim();
+  const back = (heading: number, up = 0) => ({ x: Math.sin(heading) * Math.cos(up), y: Math.cos(heading) * Math.cos(up), z: Math.sin(up) });
+  motion.hear(back(0.7), view);
+  near(motion.looking(view).yaw, 1); // switching on does not swing the view
+  near(motion.looking(view).pitch, 0.2);
+  for (let n = 0; n < 100; n++) motion.hear(back(1.2, 0.4), view);
+  near(motion.looking(view).yaw, 1.5); // turning right looks right
+  near(motion.looking(view).pitch, 0.6);
+});
+
+test('the shared view: my turn is sent once and held', () => {
+  const look = new SharedLook('me');
+  assert.deepEqual(look.tick(0, { yaw: 0, pitch: 0 }, false), {}); // still watching
+  assert.equal(look.finished(0.1), null);
+  look.turnedByMe = true;
+  assert.deepEqual(look.tick(0.2, { yaw: 1, pitch: 0 }, false), { yaw: 1, pitch: 0 });
+  look.turnedByMe = true; // moved again while the first is on its way
+  assert.equal(look.tick(0.3, { yaw: 2, pitch: 0 }, false), null);
+  look.finished(0.35);
+  assert.equal(look.tick(0.4, { yaw: 2, pitch: 0 }, false)?.yaw, 2); // the last move is not lost
+  assert.ok(look.iSteer(1));
+});
+
+test('the shared view: someone else steers', () => {
+  const look = new SharedLook('me');
+  const other = { version: 5, yaw: 1, pitch: 0, holder: { id: 'you', name: 'Ben' } };
+  assert.equal(look.hear(other, 0, false).say, 'Ben is turning the view.');
+  assert.equal(look.hear(other, 0, false).say, undefined); // said once
+  assert.ok(look.follows(0, true));
+  look.willClaim(2);
+  assert.equal(look.hear(other, 3, true).stopMotion, undefined); // the old holder is still named for a moment
+  assert.equal(look.hear(other, 7, true).stopMotion, true);
+  assert.equal(look.hear({ ...other, holder: { ...other.holder, locked: true } }, 8, true).say, 'Ben has locked the view.');
+  const mine = new SharedLook('me');
+  mine.begin({}, 0);
+  assert.equal(mine.begin({ claim: true }, 0.1), null);
+  assert.deepEqual(mine.finished(0.2), { claim: true }); // waited for the request in flight
+});
+
+test('the chat stays in step', () => {
+  const said = (id: number, text = 'hi') => ({ id, name: 'Ben', text });
+  let log = load({ messages: [1, 2, 3].map((id) => said(id)), rev: 7, more: true });
+  log = follow(log, { messages: [said(3), said(4)], edits: [{ ...said(2, ''), deleted: true }], rev: 9 });
+  assert.deepEqual(log.messages.map((one) => one.id), [1, 2, 3, 4]);
+  assert.ok(log.messages[1].deleted);
+  log = addOlder(log, { messages: [said(0), said(1)], more: false });
+  assert.deepEqual([log.messages[0].id, log.messages.length, log.more, log.rev], [0, 5, false, 9]);
+});
+
+test('follow movement turns to where something moves', () => {
+  const still = new Uint8Array(ACROSS * DOWN).fill(90);
+  const blob = (cx: number, cy: number) => still.map((light, i) => {
+    const apart = Math.abs((i % ACROSS) - cx);
+    return Math.hypot(Math.min(apart, ACROSS - apart), Math.floor(i / ACROSS) - cy) < 3 ? 200 : light;
+  });
+  const ahead = { yaw: 0, pitch: 0 };
+  assert.equal(whereItMoves(still, still, ahead), null);
+  assert.equal(whereItMoves(still.map(() => 200), still, ahead), null); // a light went on
+  const right = whereItMoves(blob(72, 24), still, ahead)!.away!;
+  near(right.yaw, Math.PI / 2, 0.05);
+  near(right.pitch, 0, 0.05);
+  const behind = whereItMoves(blob(0, 16), still, ahead)!.away!; // across the join behind the camera
+  near(Math.abs(behind.yaw), Math.PI, 0.05);
+  near(behind.pitch, 0.5, 0.08);
+  const inView = whereItMoves(blob(48, 24), still, ahead)!;
+  assert.equal(inView.away, null);
+  assert.equal(inView.here, 0); // a fan
+  assert.ok(whereItMoves(blob(48, 24), still, ahead, [{ ...ahead, wide: 0.2, tall: 0.4 }])!.here > 0); // a person
+  near(shortTurn(3, -3), 2 * Math.PI - 6);
+  assert.ok(isBlack(new Uint8Array(100).fill(16)) && !isBlack(still) && !isBlack(new Uint8Array()));
+});
+
+test('follow movement changes scene slowly, stays with people and pans smoothly', () => {
+  const place = (yaw: number, weight = 10) => ({ yaw, pitch: 0, weight });
+  const run = (follower: Follower, from: { yaw: number; pitch: number }, start: number, length: number, found: (time: number) => ReturnType<typeof whereItMoves>) => {
+    let aim = from, fastest = 0;
+    for (let i = 0; i < length * 60; i++) {
+      const time = start + i / 60;
+      if (i % 24 === 0) follower.hear(found(time), aim, time);
+      const next = follower.step(aim, 1 / 60, time);
+      if (next) { fastest = Math.max(fastest, Math.abs(next.yaw - aim.yaw) * 60); aim = next; }
+    }
+    return { aim, fastest };
+  };
+  const ahead = { yaw: 0, pitch: 0 };
+  const beside = (time: number, here = 0) => ({ near: null, away: place(1.5), here });
+  assert.equal(run(new Follower(), ahead, 100, 2, beside).aim.yaw, 0); // someone walked past
+  const there = run(new Follower(), ahead, 100, 8, (time) => (time < 103 ? beside(time) : null));
+  near(there.aim.yaw, 1.5, 0.01);
+  near(there.fastest, 0.6, 0.02);
+  assert.equal(run(new Follower(), ahead, 100, 20, (time) => beside(time, 6)).aim.yaw, 0); // a person moves in view: it stays
+  near(run(new Follower(), ahead, 100, 4, () => ({ near: place(0.4), away: null, here: 0 })).aim.yaw, 0.4, 0.01); // keeps up within a scene
+  const follower = new Follower(); // a scene is shown for five seconds
+  const first = run(follower, ahead, 100, 8, (time) => (time < 103 ? beside(time) : null)).aim;
+  near(first.yaw, 1.5, 0.01);
+  const back = () => ({ near: null, away: place(-0.5), here: 0 });
+  near(run(follower, first, 108, 3, back).aim.yaw, 1.5, 0.01);
+  near(run(follower, first, 111, 11, back).aim.yaw, -0.5, 0.01);
+});
+
+test('the child lock opens with two opposite corners only', () => {
+  const screen = { width: 400, height: 800 };
+  assert.ok(opens([{ x: 20, y: 30 }, { x: 390, y: 780 }], screen));
+  assert.ok(opens([{ x: 390, y: 30 }, { x: 10, y: 780 }], screen));
+  assert.ok(!opens([{ x: 20, y: 30 }], screen));
+  assert.ok(!opens([{ x: 20, y: 30 }, { x: 390, y: 30 }], screen)); // the same edge
+  assert.ok(!opens([{ x: 20, y: 30 }, { x: 390, y: 780 }, { x: 200, y: 400 }], screen)); // a whole hand
+});
+
+test('the log keeps secrets and addresses out, stays small and says repeats once', async () => {
+  const { Log, cleaned } = await import('../src/core/log');
+  assert.equal(cleaned('failed https://a.example.org/chat/x?y=1 at 192.168.1.20:8080 or fe80::1:2:3:4 or my.house.duckdns.org:443'),
+    'failed <address> at <address> or <address> or <address>');
+  assert.equal(cleaned('key 0123456789abcdef0123456789abcdef'), 'key <key>');
+  assert.equal(cleaned('360 in: 1920x960 H264, sound, 30 frames/s, 4.0 Mbit/s'), '360 in: 1920x960 H264, sound, 30 frames/s, 4.0 Mbit/s');
+  const log = new Log();
+  let file = '';
+  log.keep = (text, fresh) => { file = fresh ? text : file + text; };
+  log.begin('old line\n');
+  for (let n = 0; n < 5; n++) log.note('server', 'not reached');
+  log.note('call', 'joined');
+  assert.match(log.text(), /^old line\n.*server: not reached\n.*4 more times\)\n.*call: joined$/);
+  for (let n = 0; n < 5000; n++) log.note('call', `line ${n}`);
+  assert.ok(file.length < 70_000 && file.endsWith('line 4999\n'));
+  assert.ok(file === `${log.text()}\n`);
+});
