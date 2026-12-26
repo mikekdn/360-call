@@ -1213,24 +1213,106 @@ class MainActivity : AppCompatActivity() {
     private fun setFollowingMovement(on: Boolean) {
         followingMovement = on
         motionTracker.forget()
+        lastingMovement = null
+        panArrivedAt = 0
+        sceneBusyAt = 0
         selfFeed.watcher = if (!on) null else { frame ->
             if (android.os.SystemClock.elapsedRealtime() - turnedByHandAt < 5000) motionTracker.forget()
             // (A frame that cannot be read is skipped: it must never stop the call's picture.)
-            else runCatching { motionTracker.find(frame, viewYaw) }.getOrNull()
-                ?.let { (yaw, pitch) -> runOnUiThread { lookAtMovement(yaw, pitch) } }
+            else runCatching { motionTracker.find(frame, viewYaw, viewPitch) }.getOrNull()
+                ?.let { found -> runOnUiThread { lookAtMovement(found) } }
         }
     }
 
-    private fun lookAtMovement(yaw: Double, pitch: Double) {
+    private fun lookAtMovement(found: MotionTracker.Found) {
         if (!followingMovement || phase != Phase.IN_CALL) return
+        val yaw = found.yaw
+        val pitch = found.pitch
+        // The scene being shown is still busy while a fair part of the movement is in it.
+        if (found.here > 0 && found.here >= found.there * 0.35) sceneBusyAt = android.os.SystemClock.elapsedRealtime()
         // Movement close to the middle of the view needs no turn.
-        if (kotlin.math.hypot(MotionTracker.shortWay(yaw - viewYaw), pitch - viewPitch) < 0.2) return
-        viewYaw += MotionTracker.shortWay(yaw - viewYaw) // the short way round, for the glide
-        viewPitch = pitch
-        selfFeed.look(viewYaw, viewPitch, atOnce = false)
-        askedYaw = viewYaw
-        askedPitch = viewPitch
-        tellLook.trySend(Unit)
+        val far = kotlin.math.hypot(MotionTracker.shortWay(yaw - viewYaw), pitch - viewPitch)
+        if (far < 0.2) return
+        // A turn this big is a change of scene: the scene being shown gets its time first, and a
+        // pan to a new scene is finished before another is thought about. Smaller turns just
+        // keep up with whatever is moving in the scene being shown.
+        if (far > PAN_SAME_SCENE) {
+            // Short activity gets no attention: the movement has to keep going in about the same
+            // place for a while (someone walking past a doorway does not count; someone who
+            // comes in and stays does) before the view leaves what it is showing.
+            val time = android.os.SystemClock.elapsedRealtime()
+            val seen = lastingMovement
+            val same = seen != null && time - seen.last < LASTING_GAP_MS &&
+                kotlin.math.hypot(MotionTracker.shortWay(yaw - seen.yaw), pitch - seen.pitch) < PAN_SAME_SCENE
+            val going = if (same) seen!!.copy(yaw = yaw, pitch = pitch, last = time, times = seen.times + 1)
+            else LastingMovement(yaw, pitch, since = time, last = time, times = 1)
+            lastingMovement = going
+            if (time - going.since < LASTING_MS || going.times < LASTING_TIMES) return
+            if (panSwitching || time - panArrivedAt < PAN_HOLD_MS) return
+            // And the view stays while the scene it shows is still busy: it leaves only once the
+            // movement there has stopped, or slowed to well under what goes on at the new place.
+            if (time - sceneBusyAt < SCENE_QUIET_MS) return
+            panSwitching = true
+            lastingMovement = null
+        }
+        panTo = yaw to pitch
+        if (panJob?.isActive != true) panJob = lifecycleScope.launch { pan() }
+    }
+
+    private val PAN_SAME_SCENE = 0.6 // radians: a turn bigger than this is a change of scene
+    private val PAN_HOLD_MS = 5000L  // a scene is shown at least this long before the view leaves it
+    private val PAN_PACE = 0.6       // radians a second: the pan's steady pace (about 35 degrees a second)
+    private val PAN_PICKUP = 0.8     // radians a second, each second: how gently the pan starts
+    private val LASTING_MS = 2500L     // movement somewhere new must keep going this long to draw the view
+    private val LASTING_TIMES = 5      // and be seen in at least this many looks in that time
+    private val LASTING_GAP_MS = 1300L // a pause longer than this and the movement counts as over
+    /** Movement somewhere other than the scene being shown: where, since when, and how often seen. */
+    private data class LastingMovement(val yaw: Double, val pitch: Double, val since: Long, val last: Long, val times: Int)
+    private var lastingMovement: LastingMovement? = null
+    private val SCENE_QUIET_MS = 2000L // the scene shown must have been quiet this long before the view leaves it
+    private var sceneBusyAt = 0L
+    private var panTo: Pair<Double, Double>? = null
+    private var panJob: kotlinx.coroutines.Job? = null
+    private var panSwitching = false
+    private var panArrivedAt = 0L
+
+    /**
+     * Turns everyone's view to [panTo] as a camera on a tripod is turned by hand: it starts
+     * gently, keeps a steady pace and slows into its place. Each small step is told to the
+     * server, and the screens watching glide from one step to the next.
+     */
+    private suspend fun pan() {
+        var speed = 0.0 // radians a second
+        var then = android.os.SystemClock.elapsedRealtime()
+        try {
+            while (true) {
+                delay(50)
+                val now = android.os.SystemClock.elapsedRealtime()
+                val seconds = ((now - then) / 1000.0).coerceAtMost(0.2)
+                then = now
+                val (yaw, pitch) = panTo ?: return
+                // A turn by hand, here or on a screen watching, ends the pan where it is.
+                if (!followingMovement || phase != Phase.IN_CALL || now - turnedByHandAt < 5000) return
+                val turn = MotionTracker.shortWay(yaw - viewYaw)
+                val rise = pitch - viewPitch
+                val far = kotlin.math.hypot(turn, rise)
+                if (far < 0.004) {
+                    if (panSwitching) panArrivedAt = now
+                    return
+                }
+                speed = minOf(speed + PAN_PICKUP * seconds, PAN_PACE, maxOf(0.03, far * 1.6))
+                val step = minOf(far, speed * seconds) / far
+                viewYaw += turn * step
+                viewPitch += rise * step
+                selfFeed.look(viewYaw, viewPitch, atOnce = false) // the picture smooths the steps out
+                askedYaw = viewYaw
+                askedPitch = viewPitch
+                tellLook.trySend(Unit)
+            }
+        } finally {
+            panTo = null
+            panSwitching = false
+        }
     }
 
     private lateinit var spotsButton: ImageButton

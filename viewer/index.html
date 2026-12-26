@@ -2553,7 +2553,16 @@ const TRACK_LEAST = 0.0025;    // less of the picture than this changing is flic
 const TRACK_MOST = 0.35;       // more than this is the whole picture changing
 const TRACK_NEAR = 0.2;        // radians: movement this close to the middle of the view needs no turn
 const TRACK_HANDS_OFF_MS = 5000; // after a turn by hand, the tracker waits this long
-const tracker = { on: false, timer: 0, glide: 0, last: null, aim: null, handsAt: 0, pen: null };
+const TRACK_SAME_SCENE = 0.6;  // radians: a turn bigger than this is a change of scene
+const TRACK_HOLD_MS = 5000;    // a scene is shown at least this long before the view leaves it
+const TRACK_PAN_PACE = 0.6;    // radians a second: the pan's steady pace (about 35 degrees a second)
+const TRACK_PAN_PICKUP = 0.8;  // radians a second, each second: how gently the pan starts
+const TRACK_LASTING_MS = 2500;  // movement somewhere new must keep going this long to draw the view
+const TRACK_LASTING_TIMES = 5;  // and be seen in at least this many looks in that time
+const TRACK_GAP_MS = 1300;      // a pause longer than this and the movement counts as over
+const TRACK_STILL_BUSY = 0.35;  // the scene shown is still busy while it moves this much of what the new place does
+const TRACK_QUIET_MS = 2000;    // and it must have been quiet this long before the view leaves it
+const tracker = { on: false, timer: 0, glide: 0, last: null, aim: null, handsAt: 0, pen: null, speed: 0, switching: false, arrivedAt: 0, seen: null, busyAt: 0 };
 /** Where most of the movement is between two small pictures: { yaw, pitch }, or null if nothing clear moved. */
 function whereItMoves(now, last) {
   // Counted in cells of 8 by 8 squares (30 degrees), each square weighed by how much of the real
@@ -2605,13 +2614,28 @@ function whereItMoves(now, last) {
     total += moved[n + 2];
   }
   if (!total) return null;
-  return { yaw: Math.atan2(sin, cos), pitch: clamp((0.5 - (down / total + 0.5) / TRACK_DOWN) * Math.PI, -1, 1) };
+  // How much is moving in the scene the view shows now, next to how much moves at the place found.
+  let here = 0;
+  for (let n = 0; n < moved.length; n += 3) {
+    let turn = (((moved[n] + 0.5) / TRACK_ACROSS - 0.5) * 2 * Math.PI - looking.yaw) % (2 * Math.PI);
+    if (turn > Math.PI) turn -= 2 * Math.PI;
+    if (turn < -Math.PI) turn += 2 * Math.PI;
+    if (Math.abs(turn) < 0.8 && Math.abs((0.5 - (moved[n + 1] + 0.5) / TRACK_DOWN) * Math.PI - looking.pitch) < 0.8) here += moved[n + 2];
+  }
+  return {
+    yaw: Math.atan2(sin, cos), pitch: clamp((0.5 - (down / total + 0.5) / TRACK_DOWN) * Math.PI, -1, 1), here, there: total,
+  };
 }
 function setTracking(on) {
   tracker.on = on;
   clearInterval(tracker.timer);
   clearInterval(tracker.glide);
   tracker.last = tracker.aim = null;
+  tracker.speed = 0;
+  tracker.switching = false;
+  tracker.arrivedAt = 0;
+  tracker.seen = null;
+  tracker.busyAt = 0;
   if (!on) return;
   if (!tracker.pen) {
     tracker.pen = Object.assign(document.createElement('canvas'), { width: TRACK_ACROSS, height: TRACK_DOWN }).getContext('2d', { willReadFrequently: true });
@@ -2630,20 +2654,63 @@ function setTracking(on) {
     let turn = (found.yaw - looking.yaw) % (2 * Math.PI);
     if (turn > Math.PI) turn -= 2 * Math.PI;
     if (turn < -Math.PI) turn += 2 * Math.PI;
-    if (Math.hypot(turn, found.pitch - looking.pitch) > TRACK_NEAR) tracker.aim = found;
+    const far = Math.hypot(turn, found.pitch - looking.pitch);
+    // The scene being shown is still busy while a fair part of the movement is in it.
+    if (found.here > 0 && found.here >= found.there * TRACK_STILL_BUSY) tracker.busyAt = Date.now();
+    if (far <= TRACK_NEAR) return;
+    // A turn this big is a change of scene: the scene being shown gets its time first, and a
+    // pan to a new scene is finished before another is thought about. Smaller turns just keep
+    // up with whatever is moving in the scene being shown.
+    if (far > TRACK_SAME_SCENE) {
+      // Short activity gets no attention: the movement has to keep going in about the same
+      // place for a while (someone walking past a doorway does not count; someone who comes
+      // in and stays does) before the view leaves what it is showing.
+      const time = Date.now();
+      const seen = tracker.seen;
+      let apart = seen ? (found.yaw - seen.yaw) % (2 * Math.PI) : 0;
+      if (apart > Math.PI) apart -= 2 * Math.PI;
+      if (apart < -Math.PI) apart += 2 * Math.PI;
+      if (seen && time - seen.last < TRACK_GAP_MS && Math.hypot(apart, found.pitch - seen.pitch) < TRACK_SAME_SCENE) {
+        Object.assign(seen, { yaw: found.yaw, pitch: found.pitch, last: time, times: seen.times + 1 });
+      } else {
+        tracker.seen = { yaw: found.yaw, pitch: found.pitch, since: time, last: time, times: 1 };
+      }
+      if (time - tracker.seen.since < TRACK_LASTING_MS || tracker.seen.times < TRACK_LASTING_TIMES) return;
+      if (tracker.switching || time - tracker.arrivedAt < TRACK_HOLD_MS) return;
+      // And the view stays while the scene it shows is still busy: it leaves only once the
+      // movement there has stopped, or slowed to well under what goes on at the new place.
+      if (time - tracker.busyAt < TRACK_QUIET_MS) return;
+      tracker.switching = true;
+      tracker.seen = null;
+    }
+    tracker.aim = found;
   }, TRACK_EVERY_MS);
-  // The turn itself, a little at a time so that it glides; said to the others as any turn is.
+  // The turn itself: a pan that starts gently, keeps a steady pace and slows into its place, as
+  // a camera on a tripod is turned by hand. Said to the others as any turn is.
+  let then = performance.now();
   tracker.glide = setInterval(() => {
-    if (!tracker.aim || !free()) return;
+    const seconds = Math.min(0.1, (performance.now() - then) / 1000);
+    then = performance.now();
+    if (!tracker.aim || !free()) { tracker.speed = 0; if (!tracker.aim) tracker.switching = false; return; }
     let turn = (tracker.aim.yaw - view.yaw) % (2 * Math.PI);
     if (turn > Math.PI) turn -= 2 * Math.PI;
     if (turn < -Math.PI) turn += 2 * Math.PI;
     const rise = tracker.aim.pitch - view.pitch;
-    if (Math.hypot(turn, rise) < 0.01) { tracker.aim = null; return; }
-    view.yaw += turn * 0.12;
-    view.pitch = clamp(view.pitch + rise * 0.12, -MAX_PITCH, MAX_PITCH);
+    const far = Math.hypot(turn, rise);
+    if (far < 0.004) {
+      if (tracker.switching) tracker.arrivedAt = Date.now();
+      tracker.aim = null;
+      tracker.switching = false;
+      tracker.speed = 0;
+      return;
+    }
+    // Radians a second: picking up speed, never past the steady pace, and slower the nearer it is.
+    tracker.speed = Math.min(tracker.speed + TRACK_PAN_PICKUP * seconds, TRACK_PAN_PACE, Math.max(0.03, far * 1.6));
+    const step = Math.min(far, tracker.speed * seconds) / far;
+    view.yaw += turn * step;
+    view.pitch = clamp(view.pitch + rise * step, -MAX_PITCH, MAX_PITCH);
     shared.turnedByMe = true;
-  }, 50);
+  }, 16);
 }
 
 // Remote control of a phone that shares its screen from the app. Someone asks; the phone's

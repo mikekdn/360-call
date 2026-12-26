@@ -28,17 +28,17 @@ class MotionTracker {
     /**
      * Looks at [frame], a whole 360 picture, at most once every [EVERY_MS]; other frames cost
      * nothing. [lookingYaw] is where the view points now (radians): movement near it is preferred,
-     * so that two things moving at once do not pull the view back and forth. Returns the yaw and
-     * pitch of the movement in radians (right and up), or null.
+     * so that two things moving at once do not pull the view back and forth. Returns what was
+     * found, or null.
      */
-    fun find(frame: VideoFrame, lookingYaw: Double): Pair<Double, Double>? {
+    fun find(frame: VideoFrame, lookingYaw: Double, lookingPitch: Double): Found? {
         val time = SystemClock.elapsedRealtime()
         if (time - lookedAt < EVERY_MS) return null
         lookedAt = time
         val now = small(frame) ?: return null
         val before = last
         last = now
-        return if (before == null) null else compare(now, before, lookingYaw)
+        return if (before == null) null else compare(now, before, lookingYaw, lookingPitch)
     }
 
     /** The picture's brightness, [ACROSS] by [DOWN]. */
@@ -60,7 +60,7 @@ class MotionTracker {
         }
     }
 
-    private fun compare(now: ByteArray, before: ByteArray, lookingYaw: Double): Pair<Double, Double>? {
+    private fun compare(now: ByteArray, before: ByteArray, lookingYaw: Double, lookingPitch: Double): Found? {
         // Counted in cells of 8 by 8 squares (30 degrees), each square weighed by how much of the
         // real scene it covers: near the top and bottom of a 360 picture the squares are stretched thin.
         val cellsAcross = ACROSS / 8
@@ -114,8 +114,21 @@ class MotionTracker {
             total += weight
         }
         if (total == 0.0) return null
-        return atan2(sinSum, cosSum) to ((0.5 - (down / total + 0.5) / DOWN) * PI).coerceIn(-1.0, 1.0)
+        // How much is moving in the scene the view shows now, next to how much moves at the place found.
+        var here = 0.0
+        for (n in 0 until changed) {
+            val lat = (0.5 - (movedY[n] + 0.5) / DOWN) * PI
+            val lon = ((movedX[n] + 0.5) / ACROSS - 0.5) * 2 * PI
+            if (abs(shortWay(lon - lookingYaw)) < 0.8 && abs(lat - lookingPitch) < 0.8) here += cos(lat)
+        }
+        return Found(atan2(sinSum, cosSum), ((0.5 - (down / total + 0.5) / DOWN) * PI).coerceIn(-1.0, 1.0), here, total)
     }
+
+    /**
+     * Where the movement is ([yaw], [pitch]: radians, right and up), how much moves in the scene
+     * the view shows now ([here]) and how much at the place found ([there]).
+     */
+    data class Found(val yaw: Double, val pitch: Double, val here: Double, val there: Double)
 
     companion object {
         private const val ACROSS = 96 // the small picture: 3.75 degrees a square
