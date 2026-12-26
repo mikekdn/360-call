@@ -1,27 +1,29 @@
 package app.x6call.pano
 
 import android.content.Context
+import android.graphics.Matrix
 import android.opengl.GLES11Ext
 import android.opengl.GLES20
 import android.os.Handler
 import android.os.HandlerThread
 import android.util.Log
-import android.view.Surface
 import com.oney.WebRTCModule.AbstractVideoCaptureController
 import com.oney.WebRTCModule.EglUtils
 import org.webrtc.CapturerObserver
 import org.webrtc.EglBase
 import org.webrtc.GlShader
+import org.webrtc.GlTextureFrameBuffer
+import org.webrtc.GlUtil
 import org.webrtc.RendererCommon
 import org.webrtc.SurfaceTextureHelper
+import org.webrtc.TextureBufferImpl
 import org.webrtc.VideoCapturer
 import org.webrtc.VideoFrame
 import org.webrtc.VideoSink
 import org.webrtc.VideoTrack
+import org.webrtc.YuvConverter
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
-import java.util.concurrent.CountDownLatch
-import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
@@ -36,30 +38,32 @@ class SharpCut(private val of: VideoTrack) : AbstractVideoCaptureController(1040
     override fun getDeviceId() = "sharp"
     override fun createVideoCapturer(): VideoCapturer = Cutter()
 
+    /** One picture of the few that are drawn in turn; the call holds on to it until it is packed. */
+    private class Sheet { val picture = GlTextureFrameBuffer(GLES20.GL_RGBA); var isOut = false }
+
     private inner class Cutter : VideoCapturer, VideoSink {
         private val thread = HandlerThread("SharpCut").apply { start() }
         private val handler = Handler(thread.looper)
         private val drawing = AtomicBoolean()
         @Volatile private var over = false
         private var started = false
-        private lateinit var frames: SurfaceTextureHelper
         private lateinit var out: CapturerObserver
 
-        // Used on the drawing thread only.
-        private var surface: Surface? = null
+        // Used on the drawing thread only. (The drawing goes to textures of its own and not through the
+        // helper's surface: swapping that waits for its reader, while holding the lock the reader needs.)
         private var egl: EglBase? = null
         private var shader: GlShader? = null
-        private var width = 0
-        private var height = 0
-        private var complained = false
+        private var packer: YuvConverter? = null
+        private val sheets = List(3) { lazy(LazyThreadSafetyMode.NONE) { Sheet() } }
+        private var drawn = 0
+        private var ended = false
+        private var said = ""
 
-        override fun initialize(helper: SurfaceTextureHelper, context: Context, observer: CapturerObserver) { frames = helper; out = observer }
+        override fun initialize(helper: SurfaceTextureHelper, context: Context, observer: CapturerObserver) { out = observer }
 
         override fun startCapture(width: Int, height: Int, framerate: Int) {
             if (started) return
             started = true
-            // What is drawn onto this surface comes out as video frames.
-            frames.startListening { drawn -> out.onFrameCaptured(drawn) }
             out.onCapturerStarted(true)
             of.addSink(this)
         }
@@ -74,10 +78,7 @@ class SharpCut(private val of: VideoTrack) : AbstractVideoCaptureController(1040
             if (over) return
             over = true
             runCatching { of.removeSink(this) } // (the whole picture may have gone first)
-            frames.stopListening()
-            val released = CountDownLatch(1)
-            if (handler.post { release(); released.countDown() }) released.await(2, TimeUnit.SECONDS)
-            thread.quitSafely()
+            handler.post { endWhenBack() }
         }
 
         override fun onFrame(frame: VideoFrame) {
@@ -86,25 +87,33 @@ class SharpCut(private val of: VideoTrack) : AbstractVideoCaptureController(1040
             if (!drawing.compareAndSet(false, true)) return
             frame.retain()
             val posted = handler.post {
-                try {
-                    if (!over) draw(frame)
+                val made = try {
+                    if (over) null else draw(frame)
                 } catch (problem: Throwable) {
-                    if (!complained) Log.w("SharpCut", "drawing failed", problem)
-                    complained = true
+                    say("drawing failed: $problem")
+                    null
                 } finally {
                     frame.release()
                     drawing.set(false)
                 }
+                made?.let { out.onFrameCaptured(it); it.release() }
             }
             if (!posted) { frame.release(); drawing.set(false) }
         }
 
-        private fun draw(frame: VideoFrame) {
-            val plan = plan ?: return
-            val buffer = frame.buffer as? VideoFrame.TextureBuffer ?: return
-            if (buffer.type != VideoFrame.TextureBuffer.Type.OES) return
-            val egl = readyFor(plan[0].toInt(), plan[1].toInt())
-            val shader = shader ?: return
+        /** Says something once, until there is something else to say. */
+        private fun say(words: String) { if (words != said) Log.i("SharpCut", words); said = words }
+
+        private fun draw(frame: VideoFrame): VideoFrame? {
+            val plan = plan ?: return null
+            val buffer = frame.buffer as? VideoFrame.TextureBuffer
+            if (buffer?.type != VideoFrame.TextureBuffer.Type.OES) { say("the whole picture is not one to draw from: ${frame.buffer.javaClass.simpleName}"); return null }
+            val shader = readyToDraw()
+            val sheet = sheets.firstOrNull { !it.isInitialized() || !it.value.isOut }?.value ?: return null
+            val width = plan[0].toInt()
+            val height = plan[1].toInt()
+            sheet.picture.setSize(width, height)
+            GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, sheet.picture.frameBufferId)
             GLES20.glViewport(0, 0, width, height)
             shader.useProgram()
             GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
@@ -121,32 +130,36 @@ class SharpCut(private val of: VideoTrack) : AbstractVideoCaptureController(1040
             shader.setVertexAttribArray("pos", 2, CORNERS)
             GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
             GLES20.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, 0)
-            egl.swapBuffers(frame.timestampNs)
-        }
-
-        /** The surface that is drawn onto, made again whenever its shape changes. */
-        private fun readyFor(w: Int, h: Int): EglBase {
-            val made = egl ?: EglBase.create(EglUtils.getRootEglBaseContext(), EglBase.CONFIG_RECORDABLE).also { egl = it }
-            if (surface == null || w != width || h != height) {
-                made.releaseSurface()
-                surface?.release()
-                frames.setTextureSize(w, h)
-                surface = Surface(frames.surfaceTexture).also { made.createSurface(it) }
-                width = w
-                height = h
+            GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, 0)
+            GlUtil.checkNoGLES2Error("SharpCut")
+            GLES20.glFinish() // (others read the picture from their own drawing threads)
+            sheet.isOut = true
+            if (++drawn == 1 || drawn % 150 == 0) say("$drawn drawn, $width x $height")
+            val made = TextureBufferImpl(width, height, VideoFrame.TextureBuffer.Type.RGB, sheet.picture.textureId, Matrix(), handler, packer) {
+                handler.post { sheet.isOut = false; if (over) endWhenBack() }
             }
-            made.makeCurrent()
-            if (shader == null) shader = GlShader(VERTEX, FRAGMENT)
-            return made
+            return VideoFrame(made, 0, frame.timestampNs)
         }
 
-        private fun release() {
-            runCatching { egl?.makeCurrent(); shader?.release() }
+        private fun readyToDraw(): GlShader {
+            val made = egl ?: EglBase.create(EglUtils.getRootEglBaseContext(), EglBase.CONFIG_PIXEL_BUFFER).also { it.createDummyPbufferSurface(); egl = it }
+            made.makeCurrent()
+            if (packer == null) packer = YuvConverter()
+            return shader ?: GlShader(VERTEX, FRAGMENT).also { shader = it }
+        }
+
+        /** Lets go of everything, once no picture is still being packed: that is done on this thread too. */
+        private fun endWhenBack() {
+            if (ended || sheets.any { it.isInitialized() && it.value.isOut }) return
+            ended = true
+            runCatching {
+                egl?.makeCurrent()
+                sheets.forEach { if (it.isInitialized()) it.value.picture.release() }
+                packer?.release()
+                shader?.release()
+            }
             runCatching { egl?.release() }
-            surface?.release()
-            shader = null
-            egl = null
-            surface = null
+            thread.quitSafely()
         }
     }
 

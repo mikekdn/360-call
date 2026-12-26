@@ -7,7 +7,7 @@ step=$1; dd=$2; out=$3; cd "$(dirname "$0")/.."; mkdir -p "$out"; temp=${RUNNER_
 say() { echo "$(date +%T) $*"; }
 # The newest iOS this Xcode has a simulator for. Its first start takes minutes, so it is started while the app is being built.
 simulator() { xcrun simctl list devices available -j | python3 -c "import json,re,sys; d=json.load(sys.stdin)['devices']; ios=sorted((k for k in d if 'iOS-26' in k), key=lambda k: [int(n) for n in re.findall(r'\d+', k)]); print([x['udid'] for k in reversed(ios) for x in d[k] if x['name'].startswith('iPhone 1') and 'Pro' in x['name']][0])"; }
-tools() { brew install mediamtx ffmpeg; python3 -m pip install -q --break-system-packages numpy pillow; npm install -g --no-audit --no-fund appium@4.1.0; appium driver install --source=npm appium-xcuitest-driver@13.15.0; }
+tools() { brew install mediamtx ffmpeg; python3 -m pip install -q --break-system-packages numpy pillow; npm install -g --no-audit --no-fund appium@4.1.0; appium driver install --source=npm appium-xcuitest-driver@13.15.0; appium driver run xcuitest download-wda -- --kind=sim --platform=iOS --outdir="$temp/wda" || true; }
 if [ "$step" = build ]; then
   # (What the walk needs is fetched meanwhile.)
   tools > "$out/tools.log" 2>&1 & fetching=$!
@@ -38,12 +38,19 @@ xcrun simctl boot "$id" 2> /dev/null || true # (it is on already after build)
 say "simulator ready"
 xcrun simctl install "$id" "$(ls -d "$dd"/Build/Products/Release-iphonesimulator/*.app | head -1)"
 xcrun simctl privacy "$id" grant microphone app.x6call.trial; xcrun simctl privacy "$id" grant camera app.x6call.trial || true
-nohup appium --log-level warn > "$out/appium.log" 2>&1 &
+WDA=$(find "$temp/wda" -maxdepth 3 -name '*.app' 2> /dev/null | head -1); export WDA; say "with ${WDA:-a tool that is still to be built}"
+nohup appium --log-level info --log-no-colors > "$out/appium.log" 2>&1 &
 for _ in $(seq 40); do curl -s http://127.0.0.1:4723/status > /dev/null && break; sleep 1; done
 say "walking"
-perl -e "alarm 600; exec @ARGV" node e2e/walk.mjs ios http://127.0.0.1:8080 "$password" "$out" "$id" && ok=0 || ok=1
+perl -e "alarm 1500; exec @ARGV" node e2e/walk.mjs ios http://127.0.0.1:8080 "$password" "$out" "$id" && ok=0 || ok=1
 xcrun simctl io "$id" screenshot "$out/last.png" || true
 xcrun simctl spawn "$id" log show --last 8m --style compact --predicate 'process CONTAINS "360Call"' 2>/dev/null | tail -c 3000000 > "$out/app.log" || true
 cp "$temp"/bed/*.log "$out/"; find ~/Library/Logs/DiagnosticReports -name '360Call*' -exec cp {} "$out/" \; || true
+cp "$(xcrun simctl get_app_container "$id" app.x6call.trial data)/Documents/log.txt" "$out/applog.txt" || true
+if [ $ok = 1 ]; then # what to look at first
+  echo "--- the app's own log"; tail -60 "$out/applog.txt" || true
+  echo "--- the server"; grep -v "no stream is available" "$out/media.log" | tail -30 || true
+  echo "--- the tool that presses the buttons"; cut -c1-300 "$out/appium.log" | tail -40 || true
+fi
 [ $ok = 0 ] || grep -iE "error|fault" "$out/app.log" | grep -v "nw_\|boringssl\|CoreAnalytics" | cut -c1-220 | tail -40 || true
 exit $ok

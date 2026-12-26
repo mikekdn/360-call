@@ -3,6 +3,8 @@
 //   node e2e/walk.mjs android|ios <server as the phone sees it> <password> <folder for pictures> [device id]
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, writeFileSync } from 'node:fs';
+import { request } from 'node:http';
+import { json } from 'node:stream/consumers';
 
 const [, , phone, server, password, out, device] = process.argv;
 const android = phone === 'android';
@@ -10,11 +12,19 @@ const APP = 'app.x6call.trial';
 mkdirSync(out, { recursive: true });
 const wait = (ms) => new Promise((done) => setTimeout(done, ms));
 
-async function ask(method, path, body) {
-  const answer = await fetch(`http://127.0.0.1:4723${path}`, { method, headers: { 'Content-Type': 'application/json' }, body: body && JSON.stringify(body), signal: AbortSignal.timeout(path === '/session' ? 600_000 : 45_000) });
-  const { value } = await answer.json();
-  if (!answer.ok) throw new Error(`${method} ${path}: ${value?.message?.split('\n')[0]}`);
-  return value;
+/** (Not with fetch, which gives up after 5 minutes: a slow computer can take longer to start the first session.) */
+function ask(method, path, body) {
+  return new Promise((done, failed) => {
+    const asked = request(`http://127.0.0.1:4723${path}`, { method, headers: { 'Content-Type': 'application/json' }, signal: AbortSignal.timeout(path === '/session' ? 900_000 : 45_000) }, async (answer) => {
+      try {
+        const { value } = await json(answer);
+        if (answer.statusCode >= 400) throw new Error(`${method} ${path}: ${value?.message?.split('\n')[0]}`);
+        done(value);
+      } catch (problem) { failed(problem); }
+    });
+    asked.on('error', failed);
+    asked.end(body && JSON.stringify(body));
+  });
 }
 
 const { sessionId } = await ask('POST', '/session', { capabilities: { alwaysMatch: android ? {
@@ -23,7 +33,9 @@ const { sessionId } = await ask('POST', '/session', { capabilities: { alwaysMatc
   'appium:uiautomator2ServerLaunchTimeout': 90000, 'appium:adbExecTimeout': 90000,
 } : {
   platformName: 'iOS', 'appium:automationName': 'XCUITest', 'appium:bundleId': APP, 'appium:udid': device, 'appium:newCommandTimeout': 300,
-  'appium:autoAcceptAlerts': true, 'appium:waitForIdleTimeout': 0, 'appium:simulatorStartupTimeout': 480000, 'appium:wdaLaunchTimeout': 400000, 'appium:usePrebuiltWDA': false,
+  'appium:autoAcceptAlerts': true, 'appium:waitForIdleTimeout': 0, 'appium:simulatorStartupTimeout': 480000, 'appium:wdaLaunchTimeout': 400000,
+  // The tool that presses the buttons, made ready by its makers; without it, it is built first, which takes minutes.
+  ...(process.env.WDA ? { 'appium:usePreinstalledWDA': true, 'appium:prebuiltWDAPath': process.env.WDA } : {}),
 } } });
 const here = `/session/${sessionId}`;
 
