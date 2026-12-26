@@ -3,6 +3,7 @@ import type { MediaStreamTrack } from 'react-native-webrtc';
 import { streams } from '../core/address';
 import type { RoomClient } from '../core/client';
 import { log } from '../core/log';
+import type { Aim } from '../core/look';
 import type { LooksState } from '../core/models';
 import type { SharpLook } from '../core/sharp';
 import { FitSize, PREVIEW, type Size } from '../core/fit';
@@ -35,6 +36,7 @@ export const standIn: Camera360 = {
 
 const wait = (ms: number) => new Promise((done) => setTimeout(done, ms));
 const SHARP_BITS = 3_000_000;
+const AIM_HOLDS_MS = 1500;
 
 /**
  * This phone has the 360 camera. It sends the whole picture, with the microphone, to "<room>", and
@@ -45,6 +47,7 @@ export class Sender360 {
   private readonly over = new AbortController();
   private look: SharpLook | null = null;
   private sharpOut = false;
+  private aimedAt = 0;
   private link: Link | null = null;
 
   constructor(private readonly client: RoomClient, private readonly around: MediaStreamTrack, private readonly voice: MediaStreamTrack | undefined,
@@ -53,9 +56,18 @@ export class Sender360 {
     if (cut) void this.keepSendingSharp(cut);
   }
 
-  /** The room's view, each time it changes. */
+  /** The room's view, each time it changes. (For a moment after this phone turned it, the server's word on where is an older one.) */
   hear(state: LooksState) {
-    this.look = state.viewers ? { yaw: state.yaw, pitch: state.pitch, tanH: state.tanH ?? 1, tanV: state.tanV ?? 1 } : null;
+    const { yaw, pitch } = this.look && Date.now() - this.aimedAt < AIM_HOLDS_MS ? this.look : state;
+    this.look = state.viewers ? { yaw, pitch, tanH: state.tanH ?? 1, tanV: state.tanV ?? 1 } : null;
+    this.cut?.look(this.look);
+  }
+
+  /** This phone turns the view itself: the sharp part goes there at once, not when the server says so. */
+  aim({ yaw, pitch }: Aim) {
+    this.aimedAt = Date.now();
+    if (!this.look) return;
+    this.look = { ...this.look, yaw, pitch };
     this.cut?.look(this.look);
   }
 

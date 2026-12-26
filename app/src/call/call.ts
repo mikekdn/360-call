@@ -424,8 +424,9 @@ export class Call {
 
   /** Asked by the 360 view before each drawing. */
   aim() {
-    if (this.shared.aim && this.shared.follows(seconds(), this.touching)) this.view.glide(this.shared.aim);
-    return { ...this.looking(), tanV: this.view.tanV };
+    const now = seconds();
+    this.view.follow(this.shared.follows(now, this.touching) ? this.shared.aim : null, now);
+    return { ...this.looking(), tanV: this.view.drawnTanV };
   }
   private looking() { return this.motion.looking(this.view); }
 
@@ -506,6 +507,7 @@ export class Call {
       if (live && !this.sender && !this.sharpWatcher.running) this.sharpWatcher.start();
       if (!live && this.sharpWatcher.running) { this.sharpWatcher.stop(); this.set({ sharp: null }); }
       const post = live ? this.shared.tick(seconds(), this.looking(), this.state.motion && this.motion.heard) : null;
+      if (post?.yaw !== undefined && post.pitch !== undefined) this.sender?.aim({ yaw: post.yaw, pitch: post.pitch });
       if (post) void this.deliver(post);
     }
   }

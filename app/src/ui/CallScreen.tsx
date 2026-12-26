@@ -202,7 +202,7 @@ export function Around({ call, around, sharp, top, main, onTouch }: Pick<Call['s
     const next = (now: number) => {
       const { yaw, pitch, tanV } = call.aim();
       void view.current?.look(yaw, pitch, tanV).catch(() => {});
-      if (now - shown > 250) { shown = now; setAim(`yaw ${yaw.toFixed(3)} pitch ${pitch.toFixed(3)} fov ${call.view.fov.toFixed(1)}`); }
+      if (now - shown > 250) { shown = now; setAim(`yaw ${yaw.toFixed(3)} pitch ${pitch.toFixed(3)} fov ${((Math.atan(tanV) * 360) / Math.PI).toFixed(1)}`); }
       frame = requestAnimationFrame(next);
     };
     frame = requestAnimationFrame(next);

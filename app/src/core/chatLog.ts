@@ -1,4 +1,4 @@
-import { JOINED } from './words';
+import { JOINED, notice } from './words';
 import type { ChatMessage, ChatNews, Device } from './models';
 
 /** The messages of one room as this device has them, kept in step with the server. */
@@ -55,6 +55,27 @@ export function readers(news: ChatNews, mark: string, mine: string): Record<stri
   return read;
 }
 
+/**
+ * The small notices that say nothing any more. No times stand beside them, so of someone coming and
+ * going only the latest counts, and so of a person's names, of recording, and of anything said twice.
+ */
+export function staleNotices(messages: ChatMessage[]): Set<number> {
+  const first = new Map<string, string>(); // a name -> the name that person first had here
+  const who = (name: string) => first.get(name) ?? name;
+  const latest = new Map<string, number>();
+  const stale = new Set<number>();
+  for (const { id, kind, text, deleted } of messages) {
+    if (kind !== 'info' || !text || deleted) continue;
+    const said = notice(text);
+    if (said?.about === 'name') first.set(said.now, who(said.name));
+    const about = said ? `${said.about} ${who(said.name)}` : `same ${text}`;
+    const before = latest.get(about);
+    if (before !== undefined) stale.add(before);
+    latest.set(about, id);
+  }
+  return stale;
+}
+
 /** One line of the chat as it is drawn. */
 export type ChatRow = { key: string } & (
   | { is: 'time'; time: number }
@@ -76,8 +97,10 @@ export function rowsOf(log: ChatLog, seen: Record<string, number>, timesShown: R
   }
   let lastName: string | null = null;
   let lastTime = 0;
+  const stale = staleNotices(log.messages);
   for (const message of log.messages) {
     const { id, time = 0 } = message;
+    if (stale.has(id)) continue;
     const mine = isMine(message);
     if (time > 0 && time - lastTime > LULL) { rows.push({ key: `time${id}`, is: 'time', time }); lastName = null; }
     if (time > 0) lastTime = time;

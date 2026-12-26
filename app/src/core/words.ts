@@ -5,6 +5,16 @@ export const JOINED = 'joined the room';
 export const joined = (name: string) => `${name} ${JOINED}`;
 export const left = (name: string) => `${name} left the room`;
 
+/** What a small notice in the chat is about, and whom, or null for any other. (The same words as in viewer/index.html.) */
+export function notice(text: string): { about: 'coming' | 'recording'; name: string } | { about: 'name'; name: string; now: string } | null {
+  const [, came] = /^(.+) (?:joined the room|left the room|is back in the room)$/.exec(text) ?? [];
+  if (came) return { about: 'coming', name: came };
+  const [, before, now] = /^(.+) is now called (.+)$/.exec(text) ?? [];
+  if (before) return { about: 'name', name: before, now };
+  const [, recorder] = /^(.+) (?:started recording the call|stopped recording)$/.exec(text) ?? [];
+  return recorder ? { about: 'recording', name: recorder } : null;
+}
+
 /** A time as the chat shows it: "9:23 AM" today, "Yesterday at 9:23 AM", the weekday within a week, then the date. */
 export function stamp(milliseconds: number, now = new Date()): string {
   const sent = new Date(milliseconds);

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import { readRoomLink, readServer } from '../src/core/address';
-import { addOlder, follow, load } from '../src/core/chatLog';
+import { addOlder, follow, load, rowsOf, staleNotices } from '../src/core/chatLog';
 import { LookAround, MotionAim, SharedLook } from '../src/core/look';
 import { FitSize } from '../src/core/fit';
 import { planSharp } from '../src/core/sharp';
@@ -73,9 +73,42 @@ test('dragging, pinching and gliding', () => {
   view.pinch(0.01);
   assert.equal(view.fov, 120);
   view.yaw = 3;
-  for (let n = 0; n < 200; n++) view.glide({ yaw: -3, pitch: 0.5 });
+  for (let now = 10; now < 11; now += 1 / 60) view.follow({ yaw: -3, pitch: 0.5, changedAt: 10, arriveAt: 10.5 }, now);
   near(view.yaw, 2 * Math.PI - 3); // the short way round
   near(view.pitch, 0.5);
+});
+
+test('following a pan: one steady movement, watched from a little further back', () => {
+  const view = new LookAround();
+  const look = new SharedLook('me');
+  const hear = (yaw: number, now: number) => look.hear({ version: 1, viewers: 2, yaw, pitch: 0, holder: { id: 'other', name: 'Ben' } }, now, false);
+  const steps: number[] = [];
+  let widest = 0;
+  hear(0, 5);
+  for (let frame = 0; frame < 360; frame++) { // 6 seconds; the direction comes five times a second for 3 of them
+    const now = 10 + frame / 60;
+    if (frame % 12 === 0 && frame < 180) hear((frame / 12 + 1) * 0.1, now);
+    const before = view.yaw;
+    view.follow(look.follows(now, false) ? look.aim : null, now);
+    if (frame > 30 && frame < 180) steps.push(view.yaw - before);
+    widest = Math.max(widest, view.drawnTanV);
+  }
+  near(view.yaw, 1.5);
+  assert.ok(Math.max(...steps) < 2 * Math.min(...steps), `lunges: ${Math.min(...steps)} to ${Math.max(...steps)}`);
+  assert.ok(widest > 1.3 * view.tanV, `drew back to ${widest}`);
+  assert.ok(Math.abs(view.drawnTanV - view.tanV) < 0.01); // and close again at the end
+  const short = new LookAround(); // a small turn does not draw back
+  for (let now = 20; now < 21; now += 1 / 60) { short.follow({ yaw: 0.15, pitch: 0, changedAt: 20, arriveAt: 20.2 }, now); assert.equal(short.drawnTanV, short.tanV); }
+});
+
+test('notices in the chat: only the latest of each kind about someone', () => {
+  const say = (id: number, text: string, kind: 'info' | 'chat' = 'info') => ({ id, name: 'x', text, kind });
+  const texts = ['Ben joined the room', 'Ben left the room', 'Ben joined the room', 'Anna joined the room', 'Ben is now called Benny', 'Benny left the room', 'Benny started recording the call',
+    'The room is now locked', 'Benny stopped recording', 'The room is now locked', 'Benny is back in the room'];
+  const messages = [...texts.map((text, n) => say(n + 1, text)), say(20, 'Ben joined the room', 'chat')];
+  assert.deepEqual([...staleNotices(messages)].sort((a, b) => a - b), [1, 2, 3, 6, 7, 8]);
+  const rows = rowsOf({ messages, rev: 0, more: false, loaded: true }, {}, new Set(), () => false);
+  assert.deepEqual(rows.flatMap((row) => (row.is === 'message' ? [row.message.id] : [])), [4, 5, 9, 10, 11, 20]);
 });
 
 test('looking around by moving the phone', () => {
