@@ -6,7 +6,7 @@ import android.util.AttributeSet
 import android.view.TextureView
 import org.webrtc.EglBase
 import org.webrtc.EglRenderer
-import org.webrtc.GlRectDrawer
+import org.webrtc.LookDrawer
 import org.webrtc.VideoFrame
 import org.webrtc.VideoSink
 import java.util.concurrent.CountDownLatch
@@ -23,6 +23,21 @@ class FeedView @JvmOverloads constructor(context: Context, attrs: AttributeSet? 
 
     private val renderer = EglRenderer("FeedView")
     private var started = false
+    private val drawer = LookDrawer()
+
+    /**
+     * Set for a feed that is a whole 360 picture: it is then shown as someone looking around in
+     * it sees it, in the direction last given to [look], and not as the flat picture it is.
+     */
+    var around = false
+        set(value) {
+            field = value
+            drawer.around = value
+            updateAspect(width, height)
+        }
+
+    /** Points the view of a 360 picture ([around]): radians, right and up. It glides there unless [atOnce]. */
+    fun look(yaw: Double, pitch: Double, atOnce: Boolean) = drawer.look(yaw.toFloat(), pitch.toFloat(), atOnce)
 
     init {
         surfaceTextureListener = this
@@ -32,7 +47,7 @@ class FeedView @JvmOverloads constructor(context: Context, attrs: AttributeSet? 
     /** Call before frames arrive; [sharedContext] is the sender's, so frames need no copying. */
     fun start(sharedContext: EglBase.Context) {
         if (started) return
-        renderer.init(sharedContext, EglBase.CONFIG_PLAIN, GlRectDrawer())
+        renderer.init(sharedContext, EglBase.CONFIG_PLAIN, drawer)
         started = true
         surfaceTexture?.let {
             renderer.createEglSurface(it)
@@ -53,12 +68,20 @@ class FeedView @JvmOverloads constructor(context: Context, attrs: AttributeSet? 
     @Volatile
     var paused = false
 
+    /** Handed every frame as it arrives, drawn or not, on the thread that brings it. */
+    @Volatile
+    var watcher: ((VideoFrame) -> Unit)? = null
+
     override fun onFrame(frame: VideoFrame) {
+        watcher?.invoke(frame)
         if (started && !paused) renderer.onFrame(frame)
     }
 
     private fun updateAspect(width: Int, height: Int) {
-        if (width > 0 && height > 0) renderer.setLayoutAspectRatio(width.toFloat() / height)
+        // (A 360 picture is handed over whole, uncropped: the drawer picks the part to show.)
+        if (!started) return
+        if (around) renderer.setLayoutAspectRatio(0f)
+        else if (width > 0 && height > 0) renderer.setLayoutAspectRatio(width.toFloat() / height)
     }
 
     override fun onSurfaceTextureAvailable(surface: SurfaceTexture, width: Int, height: Int) {

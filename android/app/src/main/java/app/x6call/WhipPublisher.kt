@@ -257,10 +257,13 @@ class WhipPublisher(context: Context, private val log: (String) -> Unit) {
             while (true) {
                 delay(QUALITY_EVERY_MS)
                 if (told != soundOnly) { told = soundOnly; poor = 0; fine = 0; before = emptyMap(); onChange(told) }
-                val links = listeners.mapNotNull { it.peer }
+                val links = listeners.filter { it.sessionUrl != null }
                 val now = mutableMapOf<String, Pair<Long, Long>>()
                 var soundLost = 0L; var soundGot = 0L; var videoLost = 0L; var videoGot = 0L
-                for (pc in links) {
+                for (link in links) {
+                    // Asked for afresh each time round: the wait for one link's answer lets the
+                    // others be closed meanwhile, and asking a closed link crashes the app.
+                    val pc = link.peer?.takeIf { link.sessionUrl != null } ?: continue
                     for ((id, kind, counts) in arriving(pc)) {
                         val key = "${System.identityHashCode(pc)} $id"
                         now[key] = counts

@@ -1080,6 +1080,44 @@ function handleWho(req, roomName, query, reply) {
   });
 }
 
+// Crash reports. The app, on its next start, and the web page, when a script error happens, say
+// what went wrong; each report is kept as one line of JSON in logs/crashes.jsonl beside this file,
+// for whoever looks after the server to read. Only someone allowed into the room may send one.
+//   POST /chat/<room>?crash=1  {kind, version, device, system, when, what, trace, log}
+const CRASH_FILE = path.join(__dirname, 'logs', 'crashes.jsonl');
+const CRASH_BODY_MAX = 200 * 1024;
+const CRASH_FILE_MAX = 5 * 1024 * 1024; // then the file is set aside as crashes-old.jsonl and begun again
+const CRASHES_A_MINUTE = 30;
+let crashesLately = [];
+function handleCrash(req, roomName, reply) {
+  if (req.method !== 'POST') return reply(405, { error: 'not allowed' });
+  const now = Date.now();
+  crashesLately = crashesLately.filter((time) => now - time < 60000);
+  if (crashesLately.length >= CRASHES_A_MINUTE) return reply(429, { error: 'too many reports' });
+  crashesLately.push(now);
+  let body = '';
+  req.on('data', (chunk) => { body += chunk; if (body.length > CRASH_BODY_MAX) req.destroy(); });
+  req.on('error', () => {});
+  req.on('end', () => {
+    let sent = {};
+    try { sent = JSON.parse(body) || {}; } catch { return reply(400, { error: 'not understood' }); }
+    // (Text is kept with its line breaks; anything else a terminal could trip over is dropped.)
+    const clip = (value, max) => String(value == null ? '' : value).replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, ' ').slice(0, max);
+    const report = {
+      at: new Date(now).toISOString(), room: roomName,
+      kind: clip(sent.kind, 40), version: clip(sent.version, 60), device: clip(sent.device, 120), system: clip(sent.system, 200),
+      when: clip(sent.when, 40), what: clip(sent.what, 2000), trace: clip(sent.trace, 60000), log: clip(sent.log, 20000),
+    };
+    try {
+      fs.mkdirSync(path.dirname(CRASH_FILE), { recursive: true });
+      if (fs.existsSync(CRASH_FILE) && fs.statSync(CRASH_FILE).size > CRASH_FILE_MAX) fs.renameSync(CRASH_FILE, CRASH_FILE.replace('.jsonl', '-old.jsonl'));
+      fs.appendFileSync(CRASH_FILE, `${JSON.stringify(report)}\n`);
+    } catch (error) { return reply(500, { error: 'not kept' }); }
+    console.log(`Crash report (${report.kind}, ${report.version || 'web'}): ${report.what.split('\n')[0].slice(0, 160)}`);
+    reply(200, { kept: true });
+  });
+}
+
 // Phone-to-phone calls from anywhere: the server only introduces the two phones. The hosting
 // phone leaves its offer here under a short code it made up; the joining phone, told the code,
 // fetches the offer and leaves its answer; the host collects the answer. After that the phones
@@ -1188,6 +1226,7 @@ function handleChat(req, res, roomName, query) {
     });
   }
   if (refused(req, res, roomName)) return;
+  if (query.has('crash')) return handleCrash(req, roomName, reply);
   if (query.has('look') || query.has('looks')) return handleLooks(req, res, roomName, query, reply);
   if (query.has('here') || query.has('who')) return handleWho(req, roomName, query, reply);
   if (query.has('app')) return reply(200, { ticket: makeAppTicket() });

@@ -84,6 +84,12 @@
   #chatLog p.like { align-self: flex-start; font-size: 40px; line-height: 1.1; } /* a like stands on its own */
   #chatLog p.mine { align-self: flex-end; }
   #chatLog p[data-id] { -webkit-touch-callout: none; user-select: none; -webkit-user-select: none; }
+  /* With a mouse a message's words can be dragged over and copied; on a touch screen a long press
+     is the message's menu (which has Copy), so there the words stay unselectable. */
+  @media (hover: hover) and (pointer: fine) {
+    #chatLog p[data-id] { user-select: text; -webkit-user-select: text; cursor: text; }
+    #chatLog p.bubble.picture, #chatLog p.like { cursor: pointer; }
+  }
   #chatLog p.gone { align-self: flex-start; padding: 6px 14px; border-radius: 20px; border: 1px solid rgba(255, 255, 255, .25);
     font-size: 14px; font-style: italic; color: rgba(255, 255, 255, .6); }
   #chatLog p.reacts { align-self: flex-start; display: flex; align-items: center; gap: 3px; margin: -8px 0 2px 10px; padding: 2px 7px;
@@ -152,11 +158,13 @@
   #chatLog p.info { align-self: center; margin: 6px 0; font-size: 13px; opacity: .7; text-align: center; }
   #chatLog:empty::before { content: 'No messages yet.'; margin: auto; opacity: .6; }
   #chatForm { display: flex; gap: 8px; margin-top: 6px; }
-  /* In a call the chat is a narrow panel, so the message field has a row to itself, with the
-     buttons in a row under it (attach, camera and voice on the left, send or like on the right). */
-  body:not(.start) #chatForm { flex-wrap: wrap; }
-  body:not(.start) #chatInput { order: -1; flex: 0 0 100%; box-sizing: border-box; }
-  body:not(.start) #chatSend { margin-left: auto; }
+  /* In a call the chat is a narrow panel, so attach, camera and voice are put away behind an
+     arrow, which leaves the row to the message field; a tap on the arrow brings them out. */
+  #chatMore { display: none; }
+  body:not(.start) #chatMore { display: block; }
+  body:not(.start) #chatForm:not(.more) :is(#chatAttach, #chatPhoto, #chatVoice) { display: none; }
+  #chatForm.more #chatMore svg { transform: rotate(180deg); }
+  body:not(.start) #chatInput { min-width: 0; }
   #chatInput { border-radius: 22px; padding: 10px 18px; background: rgba(255, 255, 255, .15); color: #fff; outline: none; }
   #chatInput::placeholder { color: rgba(255, 255, 255, .6); }
   button { border-radius: 999px; }
@@ -417,6 +425,9 @@
     body.chatting:not(.start) { --chat-tall: 0px; --chat-wide: calc(min(540px, 50%) + 16px); }
   }
   body.chatting:not(.start) .large { width: calc(100% - var(--chat-wide)); height: calc(100% - var(--chat-tall)); }
+  /* A person's camera then shows whole in the room that is left, with bars at its sides or above
+     and below, and is not cut to fill it. (The 360 picture is drawn to fit and is never cut.) */
+  body.chatting:not(.start) video.large { object-fit: contain; }
   body.chatting:not(.start) #waiting { right: var(--chat-wide); bottom: var(--chat-tall); }
   body.chatting:not(.start) #bar { right: var(--chat-wide); bottom: var(--chat-tall); padding-bottom: 14px; }
   body.chatting:not(.start) #status { left: calc(50% - var(--chat-wide) / 2); max-width: calc(86% - var(--chat-wide)); }
@@ -500,6 +511,7 @@
   <div id="typingLine" hidden></div>
   <div id="replyBar" hidden><span id="replyTo"></span><button id="replyStop" type="button" aria-label="Stop replying">✕</button></div>
   <form id="chatForm">
+    <button id="chatMore" type="button" aria-label="Show attach, camera and voice message" aria-expanded="false"><svg class="appIcon" viewBox="0 0 24 24" aria-hidden="true"><path d="M8.59,16.59L13.17,12 8.59,7.41 10,6l6,6 -6,6z"/></svg></button>
     <button id="chatAttach" type="button" aria-label="Attach a file or picture"><svg class="appIcon" viewBox="0 0 24 24" aria-hidden="true"><path d="M16.5,6v11.5c0,2.21 -1.79,4 -4,4s-4,-1.79 -4,-4V5c0,-1.38 1.12,-2.5 2.5,-2.5s2.5,1.12 2.5,2.5v10.5c0,0.55 -0.45,1 -1,1s-1,-0.45 -1,-1V6H10v9.5c0,1.38 1.12,2.5 2.5,2.5s2.5,-1.12 2.5,-2.5V5c0,-2.21 -1.79,-4 -4,-4S7,2.79 7,5v12.5c0,3.04 2.46,5.5 5.5,5.5s5.5,-2.46 5.5,-5.5V6h-1.5z"/></svg></button>
     <input id="chatFile" type="file" hidden>
     <button id="chatPhoto" type="button" aria-label="Open the camera: take a photo or a short video and send it"><svg class="appIcon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12,12m-3.2,0a3.2,3.2 0,1 1,6.4 0a3.2,3.2 0,1 1,-6.4 0"/><path d="M9,2L7.17,4L4,4c-1.1,0 -2,0.9 -2,2v12c0,1.1 0.9,2 2,2h16c1.1,0 2,-0.9 2,-2L22,6c0,-1.1 -0.9,-2 -2,-2h-3.17L15,2L9,2zM12,17c-2.76,0 -5,-2.24 -5,-5s2.24,-5 5,-5 5,2.24 5,5 -2.24,5 -5,5z"/></svg></button>
@@ -1733,6 +1745,7 @@ function posterFor(name, place) {
 // Names by place, from the server that relays the chat: this viewer says where it is, and learns
 // where everyone else is. Asked every few seconds while in a call.
 let placeNames = {};
+let othersInCall = 0; // how many other devices are in the call, as the server last counted
 async function followWho() {
   for (;;) {
     try {
@@ -1740,7 +1753,12 @@ async function followWho() {
         ? await callFetch(`${chatUrl}?here=${myPlace}&in=${viewerId}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: myName }) })
         : await callFetch(`${chatUrl}?who=1&in=${viewerId}`);
       if (response.ok) {
-        placeNames = (await response.json()).names || {};
+        const heard = await response.json();
+        placeNames = heard.names || {};
+        // Everyone in the call counts, on whichever device and whether or not they send anything:
+        // someone who only watches is still company ("live" counts this page too).
+        const others = Math.max(0, (heard.live || 0) - 1);
+        if (others !== othersInCall) { othersInCall = others; showWhoIsHere(); }
         places.forEach((place, number) => {
           if (!place.el) return;
           const poster = posterFor(placeNames[number], number);
@@ -1944,6 +1962,32 @@ const CHAT_PORT = 8080;
 // Inside the phone app this page is a bundled file, so the relay is found from the media server's address.
 const chatBase = base || (location.protocol.startsWith('http') ? '' : `http://${server.split(':')[0]}:${CHAT_PORT}`);
 const chatUrl = `${chatBase}/chat/${encodeURIComponent(room)}`;
+
+// Crash reports: a script error on this page, or a promise nothing caught, is told to the server
+// (see "Crash reports" in server/serve-viewer.js) so that its cause can be found. A few per visit
+// at most, and never the same one twice.
+const crashesTold = new Set();
+function tellCrash(what, trace) {
+  const key = `${what}\n${trace}`.slice(0, 300);
+  if (!room || !what || crashesTold.has(key) || crashesTold.size >= 5) return;
+  crashesTold.add(key);
+  let calling = '';
+  try { calling = inCall ? 'in a call' : 'outside a call'; } catch (error) { calling = 'while starting'; }
+  callFetch(`${chatUrl}?crash=1`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({
+    kind: window.X6App ? 'page in the app' : 'web page', device: navigator.userAgent, system: calling,
+    when: new Date().toISOString(), what: String(what).slice(0, 2000), trace: String(trace || '').slice(0, 20000),
+  }) }).catch(() => {});
+}
+window.addEventListener('error', (e) => {
+  // (Only script errors: a picture or sound that fails to load also comes here, with no message.)
+  if (e.message) tellCrash(e.message, (e.error && e.error.stack) || `${e.filename}:${e.lineno}:${e.colno}`);
+});
+window.addEventListener('unhandledrejection', (e) => {
+  const reason = e.reason || {};
+  // (A refused camera or a cut connection is ordinary, and the page says so itself.)
+  if (['NotAllowedError', 'AbortError', 'NotFoundError'].includes(reason.name) || /Failed to fetch|NetworkError|Load failed/i.test(String(reason.message || reason))) return;
+  tellCrash(`Unhandled: ${reason.message || reason}`, reason.stack || '');
+});
 const chatPanel = document.getElementById('chat');
 const chatBtn = document.getElementById('chatBtn');
 const chatLog = document.getElementById('chatLog');
@@ -2497,6 +2541,111 @@ function runMonitor() {
   }, 500);
 }
 
+// The motion tracker: while it is on, the 360 view turns by itself to where something is moving,
+// for everyone (the view is shared). It compares the whole 360 picture, made small, with a moment
+// ago, finds where most of it changed, and glides the view there. It holds still while this
+// person turns the view by hand, while someone else turns or has locked it, and when nearly all
+// of the picture changes at once (the camera was moved, or a light went on).
+const TRACK_ACROSS = 96, TRACK_DOWN = 48; // the small picture: 3.75 degrees a square
+const TRACK_EVERY_MS = 400;
+const TRACK_CHANGED = 26;      // how much lighter or darker a square must get to count
+const TRACK_LEAST = 0.0025;    // less of the picture than this changing is flicker, not movement
+const TRACK_MOST = 0.35;       // more than this is the whole picture changing
+const TRACK_NEAR = 0.2;        // radians: movement this close to the middle of the view needs no turn
+const TRACK_HANDS_OFF_MS = 5000; // after a turn by hand, the tracker waits this long
+const tracker = { on: false, timer: 0, glide: 0, last: null, aim: null, handsAt: 0, pen: null };
+/** Where most of the movement is between two small pictures: { yaw, pitch }, or null if nothing clear moved. */
+function whereItMoves(now, last) {
+  // Counted in cells of 8 by 8 squares (30 degrees), each square weighed by how much of the real
+  // scene it covers: near the top and bottom of a 360 picture the squares are stretched thin.
+  const cellsAcross = TRACK_ACROSS / 8, cellsDown = TRACK_DOWN / 8;
+  const cells = new Float32Array(cellsAcross * cellsDown);
+  const moved = [];
+  let changed = 0;
+  for (let y = 0; y < TRACK_DOWN; y++) {
+    const lat = (0.5 - (y + 0.5) / TRACK_DOWN) * Math.PI;
+    if (Math.abs(lat) > 1.2) continue; // straight up and straight down: the tripod, the ceiling
+    const weight = Math.cos(lat);
+    for (let x = 0; x < TRACK_ACROSS; x++) {
+      const i = (y * TRACK_ACROSS + x) * 4;
+      if (Math.abs(now[i + 1] - last[i + 1]) <= TRACK_CHANGED) continue;
+      changed++;
+      moved.push(x, y, weight);
+      cells[(y >> 3) * cellsAcross + (x >> 3)] += weight;
+    }
+  }
+  const share = changed / (TRACK_ACROSS * TRACK_DOWN);
+  if (share < TRACK_LEAST || share > TRACK_MOST) return null;
+  // The busiest cell, with a leaning towards what the view already looks at, so that two things
+  // moving at once do not pull the view back and forth.
+  const looking = lookingAt();
+  let best = -1, bestScore = 0;
+  for (let cy = 0; cy < cellsDown; cy++) {
+    for (let cx = 0; cx < cellsAcross; cx++) {
+      const yaw = ((cx + 0.5) / cellsAcross - 0.5) * 2 * Math.PI;
+      let turn = (yaw - looking.yaw) % (2 * Math.PI);
+      if (turn > Math.PI) turn -= 2 * Math.PI;
+      if (turn < -Math.PI) turn += 2 * Math.PI;
+      const score = cells[cy * cellsAcross + cx] * (Math.abs(turn) < 0.8 ? 1.6 : 1);
+      if (score > bestScore) { bestScore = score; best = cy * cellsAcross + cx; }
+    }
+  }
+  if (best < 0) return null;
+  // The middle of the movement in and around that cell (the picture joins up left to right).
+  const bx = (best % cellsAcross) * 8 + 4, by = Math.floor(best / cellsAcross) * 8 + 4;
+  let sin = 0, cos = 0, down = 0, total = 0;
+  for (let n = 0; n < moved.length; n += 3) {
+    let dx = Math.abs(moved[n] - bx);
+    dx = Math.min(dx, TRACK_ACROSS - dx);
+    if (dx > 12 || Math.abs(moved[n + 1] - by) > 12) continue;
+    const lon = ((moved[n] + 0.5) / TRACK_ACROSS - 0.5) * 2 * Math.PI;
+    sin += Math.sin(lon) * moved[n + 2];
+    cos += Math.cos(lon) * moved[n + 2];
+    down += moved[n + 1] * moved[n + 2];
+    total += moved[n + 2];
+  }
+  if (!total) return null;
+  return { yaw: Math.atan2(sin, cos), pitch: clamp((0.5 - (down / total + 0.5) / TRACK_DOWN) * Math.PI, -1, 1) };
+}
+function setTracking(on) {
+  tracker.on = on;
+  clearInterval(tracker.timer);
+  clearInterval(tracker.glide);
+  tracker.last = tracker.aim = null;
+  if (!on) return;
+  if (!tracker.pen) {
+    tracker.pen = Object.assign(document.createElement('canvas'), { width: TRACK_ACROSS, height: TRACK_DOWN }).getContext('2d', { willReadFrequently: true });
+  }
+  const free = () => inCall && has360 && video.videoWidth && !someoneElseSteers() && !motion.on
+    && pointers.size === 0 && Date.now() - tracker.handsAt > TRACK_HANDS_OFF_MS;
+  tracker.timer = setInterval(() => {
+    if (pointers.size > 0) tracker.handsAt = Date.now();
+    if (!free()) { tracker.last = tracker.aim = null; return; }
+    tracker.pen.drawImage(video, 0, 0, TRACK_ACROSS, TRACK_DOWN);
+    const now = tracker.pen.getImageData(0, 0, TRACK_ACROSS, TRACK_DOWN).data;
+    const found = tracker.last ? whereItMoves(now, tracker.last) : null;
+    tracker.last = now;
+    if (!found) return;
+    const looking = lookingAt();
+    let turn = (found.yaw - looking.yaw) % (2 * Math.PI);
+    if (turn > Math.PI) turn -= 2 * Math.PI;
+    if (turn < -Math.PI) turn += 2 * Math.PI;
+    if (Math.hypot(turn, found.pitch - looking.pitch) > TRACK_NEAR) tracker.aim = found;
+  }, TRACK_EVERY_MS);
+  // The turn itself, a little at a time so that it glides; said to the others as any turn is.
+  tracker.glide = setInterval(() => {
+    if (!tracker.aim || !free()) return;
+    let turn = (tracker.aim.yaw - view.yaw) % (2 * Math.PI);
+    if (turn > Math.PI) turn -= 2 * Math.PI;
+    if (turn < -Math.PI) turn += 2 * Math.PI;
+    const rise = tracker.aim.pitch - view.pitch;
+    if (Math.hypot(turn, rise) < 0.01) { tracker.aim = null; return; }
+    view.yaw += turn * 0.12;
+    view.pitch = clamp(view.pitch + rise * 0.12, -MAX_PITCH, MAX_PITCH);
+    shared.turnedByMe = true;
+  }, 50);
+}
+
 // Remote control of a phone that shares its screen from the app. Someone asks; the phone's
 // owner allows that one person, on the phone; from then on that person's taps and swipes on the
 // big picture of the shared screen are played on the phone, until the sharing stops. A screen
@@ -2905,7 +3054,9 @@ chatLog.addEventListener('pointerdown', (e) => {
   const line = pressedLine(e);
   if (!line) return;
   clearTimeout(chatPress && chatPress.timer);
-  chatPress = { line, x: e.clientX, y: e.clientY, long: false, timer: setTimeout(() => { chatPress.long = true; openMessageMenu(line.dataset.id); }, 500) };
+  // (A held mouse button is the start of selecting the words, not a long press: a right click opens the menu.)
+  const held = e.pointerType === 'mouse' ? 0 : setTimeout(() => { chatPress.long = true; openMessageMenu(line.dataset.id); }, 500);
+  chatPress = { line, x: e.clientX, y: e.clientY, long: false, timer: held };
 });
 chatLog.addEventListener('pointermove', (e) => {
   if (chatPress && Math.hypot(e.clientX - chatPress.x, e.clientY - chatPress.y) > 10) { clearTimeout(chatPress.timer); chatPress = null; }
@@ -2915,6 +3066,7 @@ chatLog.addEventListener('contextmenu', (e) => { const line = pressedLine(e); if
 chatLog.addEventListener('click', (e) => {
   const line = pressedLine(e);
   if (chatPress && chatPress.long) { chatPress = null; e.stopPropagation(); e.preventDefault(); return; } // that press opened the menu
+  if (String(getSelection()).trim()) return; // that drag selected words to copy: it was not a tap
   // A tap on a reply's quote goes to the message it answers.
   const quote = e.target.closest ? e.target.closest('.quote') : null;
   if (quote && quote.dataset.to) { e.stopPropagation(); e.preventDefault(); jumpToMessage(quote.dataset.to); return; }
@@ -3143,6 +3295,12 @@ function showAttachment(line, file) {
 // a computer's browser just offers its pictures).
 const chatFile = document.getElementById('chatFile');
 const chatPhotoFile = document.getElementById('chatPhotoFile');
+// The arrow that puts attach, camera and voice away, or brings them out (in a call's narrow chat).
+document.getElementById('chatMore').addEventListener('click', (e) => {
+  const open = e.currentTarget.form.classList.toggle('more');
+  e.currentTarget.setAttribute('aria-expanded', String(open));
+  e.currentTarget.setAttribute('aria-label', open ? 'Hide attach, camera and voice message' : 'Show attach, camera and voice message');
+});
 document.getElementById('chatAttach').addEventListener('click', () => chatFile.click());
 // The chat's camera button opens a camera of the chat's own: a tap on its round button takes a
 // photo, holding it records a video for as long as it is held (30 seconds at most) while a blue
@@ -3490,7 +3648,7 @@ function showWhoIsHere() {
   // Motion is offered on phones while there is a 360 picture to look around in.
   motionBtn.hidden = !(motionPossible && (has360 || testMode));
   if (motionBtn.hidden && motion.on) setMotion(false);
-  const someone = link360 || places.some((place) => place.live);
+  const someone = link360 || places.some((place) => place.live) || othersInCall > 0;
   document.getElementById('waitingTitle').textContent = someone ? 'Sound only' : 'Waiting for participants';
   document.getElementById('waitingRoom').textContent = !someone ? `${roomTitleOf(room)}`
     : link360 ? 'The 360 camera\'s video is off' : 'Nobody is sharing a camera';
@@ -3859,6 +4017,11 @@ async function roomMenuCard(extra = []) {
           setStatus(`Asked ${screenState.name}. They have to allow it on their phone.`);
         } }] : []),
         ...(has360 ? [{ label: 'Viewpoints', act: showSpots }] : []),
+        ...(has360 ? [{ label: `Follow movement${tracker.on ? '   ✓' : ''}`, act: () => {
+          closeCard();
+          setTracking(!tracker.on);
+          setStatus(tracker.on ? 'Following movement: the view turns to where something moves, for everyone.' : 'No longer following movement.');
+        } }] : []),
         { label: 'Monitor alerts', act: monitorCard },
         { label: 'Take a snapshot', act: takeSnapshot },
         { label: recorder ? 'Stop recording' : 'Record the call', act: recordCall },

@@ -1029,7 +1029,7 @@ class MainActivity : AppCompatActivity() {
         roomsShowing -> listOf(settingsButton) // the list of rooms: the settings live there
         // A room's start screen: back to the list, and the room's name (a tap offers to share it).
         outsideCall() -> listOf(backButton, roomTitle)
-        phase == Phase.IN_CALL -> listOf(lockButton, shareButton, aimButton, lowPowerButton)
+        phase == Phase.IN_CALL -> listOf(lockButton, shareButton, aimButton, spotsButton, lowPowerButton)
         else -> listOf(lockButton, shareButton)
     }
 
@@ -1052,7 +1052,7 @@ class MainActivity : AppCompatActivity() {
         val row = topRowButtons()
         val step = (48 * resources.displayMetrics.density).toInt()
         roomTitle.text = roomTitleOf(roomInput.text.toString().trim())
-        for (button in listOf(settingsButton, backButton, roomTitle, lockButton, shareButton, aimButton, lowPowerButton)) {
+        for (button in listOf(settingsButton, backButton, roomTitle, lockButton, shareButton, aimButton, spotsButton, lowPowerButton)) {
             val index = row.indexOf(button)
             val show = index >= 0 && !floating
             if (show && button.visibility == View.GONE) button.alpha = if (controlsHidden) 0f else 1f
@@ -1185,42 +1185,159 @@ class MainActivity : AppCompatActivity() {
     private var unlockAsked = false
     private val tellLook = kotlinx.coroutines.channels.Channel<Unit>(kotlinx.coroutines.channels.Channel.CONFLATED)
 
-    /** How much of the 2:1 picture the full-screen feed shows: it is cropped to fill the screen. */
-    private fun shownPart(): Pair<Float, Float> {
-        val shape = selfFeed.width.toFloat() / selfFeed.height.coerceAtLeast(1)
-        return if (shape <= 2f) Pair(shape / 2f, 1f) else Pair(1f, 2f / shape)
+    /**
+     * Turns everyone's view by a drag of [dx], [dy] pixels across this phone's 360 picture, which
+     * shows that same view: the picture follows the finger, as it does for the people watching.
+     */
+    private fun turnViewBy(dx: Float, dy: Float) {
+        if (selfFeed.height == 0) return
+        val radiansPerPixel = (Math.PI / 2) / selfFeed.height // the picture is 90 degrees tall
+        viewYaw -= dx * radiansPerPixel
+        viewPitch = (viewPitch + dy * radiansPerPixel).coerceIn(-1.4, 1.4)
+        selfFeed.look(viewYaw, viewPitch, atOnce = true)
+        askedYaw = viewYaw
+        askedPitch = viewPitch
+        turnedByHandAt = android.os.SystemClock.elapsedRealtime()
+        tellLook.trySend(Unit)
     }
 
-    /** Points everyone's view at the spot touched on this phone's 360 picture. */
-    private fun aimAt(x: Float, y: Float) {
-        if (selfFeed.width == 0 || selfFeed.height == 0) return
-        val (acrossShown, downShown) = shownPart()
-        val u = 0.5 + (x / selfFeed.width - 0.5) * acrossShown
-        val v = 0.5 + (y / selfFeed.height - 0.5) * downShown
-        viewYaw = (u - 0.5) * 2 * Math.PI
-        viewPitch = ((0.5 - v) * Math.PI).coerceIn(-1.4, 1.4)
+    // "Follow movement": while it is on, everyone's view turns by itself to where something is
+    // moving in the 360 picture (see MotionTracker). It waits a few seconds after anyone turns
+    // the view by hand, here or on a screen that is watching, and is off again when the call ends.
+
+    private val motionTracker = MotionTracker()
+    @Volatile private var followingMovement = false
+    /** When the view was last turned by hand, by this phone or by someone watching. */
+    @Volatile private var turnedByHandAt = 0L
+
+    private fun setFollowingMovement(on: Boolean) {
+        followingMovement = on
+        motionTracker.forget()
+        selfFeed.watcher = if (!on) null else { frame ->
+            if (android.os.SystemClock.elapsedRealtime() - turnedByHandAt < 5000) motionTracker.forget()
+            // (A frame that cannot be read is skipped: it must never stop the call's picture.)
+            else runCatching { motionTracker.find(frame, viewYaw) }.getOrNull()
+                ?.let { (yaw, pitch) -> runOnUiThread { lookAtMovement(yaw, pitch) } }
+        }
+    }
+
+    private fun lookAtMovement(yaw: Double, pitch: Double) {
+        if (!followingMovement || phase != Phase.IN_CALL) return
+        // Movement close to the middle of the view needs no turn.
+        if (kotlin.math.hypot(MotionTracker.shortWay(yaw - viewYaw), pitch - viewPitch) < 0.2) return
+        viewYaw += MotionTracker.shortWay(yaw - viewYaw) // the short way round, for the glide
+        viewPitch = pitch
+        selfFeed.look(viewYaw, viewPitch, atOnce = false)
         askedYaw = viewYaw
         askedPitch = viewPitch
         tellLook.trySend(Unit)
-        placeAimMarker()
     }
 
-    /** Puts the marker where the view points, if that part of the picture is on screen. */
-    private fun placeAimMarker() {
-        val onShow = phase == Phase.IN_CALL && !floating && selfFeed.visibility == View.VISIBLE && selfFeed.tag == null
-        if (!onShow || selfFeed.width == 0) {
-            aimMarker.visibility = View.GONE
-            return
+    private lateinit var spotsButton: ImageButton
+
+    /**
+     * One request about the room's saved viewpoints (see "spots" in server/serve-viewer.js): the
+     * list, or with [name] and [body] a viewpoint saved or removed. Returns the status and the
+     * answer, or null if the server could not be reached.
+     */
+    private suspend fun askSpots(name: String? = null, body: org.json.JSONObject? = null): Pair<Int, org.json.JSONObject>? =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val server = serverInput.text.toString().trim()
+                val room = roomInput.text.toString().trim()
+                val question = if (name == null) "spots=1" else "spot=" + java.net.URLEncoder.encode(name, "UTF-8")
+                val connection = java.net.URL("${CallAddress.site(server)}/chat/$room?$question").openConnection() as java.net.HttpURLConnection
+                connection.connectTimeout = 5000
+                connection.readTimeout = 5000
+                CallKey.sign(connection)
+                try {
+                    if (body != null) {
+                        connection.requestMethod = "POST"
+                        connection.doOutput = true
+                        connection.setRequestProperty("Content-Type", "application/json")
+                        connection.outputStream.use { it.write(body.toString().toByteArray()) }
+                    }
+                    val status = connection.responseCode
+                    val text = (if (status < 400) connection.inputStream else connection.errorStream)?.bufferedReader()?.readText().orEmpty()
+                    status to (runCatching { org.json.JSONObject(text) }.getOrNull() ?: org.json.JSONObject())
+                } finally {
+                    connection.disconnect()
+                }
+            }.getOrNull()
         }
-        val (acrossShown, downShown) = shownPart()
-        var turn = viewYaw / (2 * Math.PI)
-        turn -= Math.floor(turn + 0.5) // -0.5 … 0.5 of the way round
-        val x = (0.5 + turn / acrossShown) * selfFeed.width
-        val y = (0.5 - viewPitch / Math.PI / downShown) * selfFeed.height
-        val inside = x >= 0 && x <= selfFeed.width && y >= 0 && y <= selfFeed.height
-        aimMarker.visibility = if (inside) View.VISIBLE else View.GONE
-        aimMarker.translationX = selfFeed.left + x.toFloat() - aimMarker.width / 2f
-        aimMarker.translationY = selfFeed.top + y.toFloat() - aimMarker.height / 2f
+
+    /**
+     * The room's saved viewpoints, as the people watching have them in their room menu: a tap
+     * turns everyone's view there (this phone, having the camera, is never refused), and the view
+     * as it points now can be saved under a name, or a saved one removed.
+     */
+    private fun showViewpoints() {
+        lifecycleScope.launch {
+            val heard = askSpots() ?: return@launch showNote("Could not reach the server.")
+            val list = heard.second.optJSONArray("spots")
+            val spots = List(list?.length() ?: 0) { list!!.getJSONObject(it) }
+            val go = spots.map { spot ->
+                spot.optString("name") to { box: AppDialog ->
+                    box.dialog.dismiss()
+                    viewYaw = spot.optDouble("yaw", viewYaw)
+                    viewPitch = spot.optDouble("pitch", viewPitch)
+                    selfFeed.look(viewYaw, viewPitch, atOnce = false)
+                    askedYaw = viewYaw
+                    askedPitch = viewPitch
+                    tellLook.trySend(Unit)
+                    showNote("Looking at ${spot.optString("name")}.")
+                }
+            }
+            val save = "Save this view" to { box: AppDialog ->
+                box.dialog.dismiss()
+                val nameField = dialogField("Name, such as crib or door", android.text.InputType.TYPE_CLASS_TEXT, 24)
+                appDialog("Save this view", null, listOf(nameField), listOf("Save" to { ask ->
+                    val name = nameField.text.toString().trim()
+                    if (name.isNotEmpty()) lifecycleScope.launch {
+                        val saved = askSpots(name, org.json.JSONObject().put("yaw", viewYaw).put("pitch", viewPitch))
+                        if (saved?.first == 200) {
+                            ask.dialog.dismiss()
+                            showViewpoints()
+                        } else ask.say(saved?.second?.optString("error").orEmpty().ifEmpty { "It could not be saved." })
+                    }
+                }))
+                Unit
+            }
+            val remove = "Remove a viewpoint" to { box: AppDialog ->
+                box.dialog.dismiss()
+                appDialog("Remove a viewpoint", null, emptyList(), spots.map { spot ->
+                    spot.optString("name") to { ask: AppDialog ->
+                        ask.dialog.dismiss()
+                        lifecycleScope.launch {
+                            askSpots(spot.optString("name"), org.json.JSONObject().put("remove", true))
+                            showViewpoints()
+                        }
+                        Unit
+                    }
+                }, stacked = true)
+                Unit
+            }
+            val follow = (if (followingMovement) "Follow movement   ✓" else "Follow movement") to { box: AppDialog ->
+                box.dialog.dismiss()
+                setFollowingMovement(!followingMovement)
+                showNote(
+                    if (followingMovement) "Following movement: the view turns to where something moves, for everyone."
+                    else "No longer following movement.",
+                )
+            }
+            appDialog(
+                getString(R.string.viewpoints),
+                if (spots.isEmpty()) "None saved yet. Turn the view to a place worth coming back to and save it." else null,
+                emptyList(),
+                go + save + (if (spots.isEmpty()) emptyList() else listOf(remove)) + follow,
+                stacked = true,
+            )
+        }
+    }
+
+    /** The marker showed where the view pointed on the flat picture; the picture now shows the view itself. */
+    private fun placeAimMarker() {
+        aimMarker.visibility = View.GONE
     }
 
     private fun setViewLocked(locked: Boolean) {
@@ -1229,7 +1346,7 @@ class MainActivity : AppCompatActivity() {
         aimButton.backgroundTintList = ColorStateList.valueOf(if (locked) Color.WHITE else COLOR_CONTROL)
         aimButton.imageTintList = ColorStateList.valueOf(if (locked) Color.BLACK else Color.WHITE)
         aimButton.contentDescription = getString(if (locked) R.string.unlock_view else R.string.lock_view)
-        render(if (locked) "View locked. Touch the picture to point everyone's view." else "View unlocked: viewers can turn it again.")
+        render(if (locked) "View locked. Drag your picture to turn everyone's view." else "View unlocked: viewers can turn it again.")
         tellLook.trySend(Unit)
     }
 
@@ -1265,8 +1382,15 @@ class MainActivity : AppCompatActivity() {
             }
             // Unless this phone has just asked for somewhere new, the marker follows the server.
             if (heard != null && askedYaw == null) {
-                viewYaw = heard.optDouble("yaw", viewYaw)
-                viewPitch = heard.optDouble("pitch", viewPitch)
+                val saidYaw = heard.optDouble("yaw", viewYaw)
+                val saidPitch = heard.optDouble("pitch", viewPitch)
+                // Someone watching turned the view: following movement waits, as for a turn made here.
+                if (kotlin.math.hypot(MotionTracker.shortWay(saidYaw - viewYaw), saidPitch - viewPitch) > 0.02) {
+                    turnedByHandAt = android.os.SystemClock.elapsedRealtime()
+                }
+                viewYaw = saidYaw
+                viewPitch = saidPitch
+                selfFeed.look(viewYaw, viewPitch, atOnce = false)
             }
             placeAimMarker()
             kotlinx.coroutines.withTimeoutOrNull(1000) { tellLook.receive() }
@@ -1304,7 +1428,11 @@ class MainActivity : AppCompatActivity() {
                     connection.readTimeout = 5000
                     CallKey.sign(connection)
                     try {
-                        val found = org.json.JSONObject(connection.inputStream.bufferedReader().readText()).optJSONObject("names")
+                        val heard = org.json.JSONObject(connection.inputStream.bufferedReader().readText())
+                        // Everyone in the call, on whichever device and whether or not they send
+                        // anything; the count includes this phone.
+                        othersInCall = (heard.optInt("live") - 1).coerceAtLeast(0)
+                        val found = heard.optJSONObject("names")
                         buildMap {
                             found?.keys()?.forEach { place -> place.toIntOrNull()?.let { put(it, found.optString(place)) } }
                         }
@@ -1314,6 +1442,7 @@ class MainActivity : AppCompatActivity() {
                 }.getOrNull()
             }
             if (names != null) showPlaceNames(names)
+            showWaiting()
             delay(3000)
         }
         } finally {
@@ -1608,6 +1737,15 @@ class MainActivity : AppCompatActivity() {
         val passwordInput = findViewById<EditText>(R.id.passwordInput)
         CallKey.value = prefs.getString("password", null)?.takeIf { it.isNotBlank() } ?: BuildConfig.CALL_PASSWORD
         passwordInput.setText(CallKey.value)
+        // How earlier runs of the app ended, if badly, is told to the server now that it can be reached.
+        lifecycleScope.launch(Dispatchers.IO) {
+            delay(4000)
+            val server = prefs.getString("server", null)?.takeIf { it.isNotBlank() } ?: DEFAULT_SERVER
+            val room = prefs.getString("room", "x6").orEmpty()
+            if (server.matches(Regex("[A-Za-z0-9.-]+")) && room.matches(Regex("[A-Za-z0-9_-]+"))) {
+                CrashReports.send(this@MainActivity, CallAddress.site(server), room)
+            }
+        }
         passwordInput.addTextChangedListener(object : android.text.TextWatcher {
             override fun beforeTextChanged(text: CharSequence?, start: Int, count: Int, after: Int) = Unit
             override fun onTextChanged(text: CharSequence?, start: Int, before: Int, count: Int) = Unit
@@ -1633,6 +1771,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         selfFeed = findViewById(R.id.selfFeed)
+        selfFeed.around = true // the 360 picture, shown as the people watching see it
         val feedLayer = findViewById<FrameLayout>(R.id.root)
         remoteFeeds = List(PLACES) {
             FeedView(this).also { feed ->
@@ -1774,7 +1913,17 @@ class MainActivity : AppCompatActivity() {
             }
             true
         }
-        for (id in intArrayOf(R.id.chatClose, R.id.chatSend, R.id.chatAttach, R.id.chatCamera, R.id.chatVoice)) {
+        // Attach, camera and voice are put away behind an arrow, to leave the row to the message
+        // field; a tap on the arrow brings them out, and another puts them away again.
+        val chatMore = findViewById<ImageButton>(R.id.chatMore)
+        chatMore.setOnClickListener {
+            val extras = listOf<View>(findViewById(R.id.chatAttach), findViewById(R.id.chatCamera), chatVoice)
+            val open = extras.first().visibility != View.VISIBLE
+            extras.forEach { it.visibility = if (open) View.VISIBLE else View.GONE }
+            chatMore.rotation = if (open) 180f else 0f
+            chatMore.contentDescription = getString(if (open) R.string.chat_less else R.string.chat_more)
+        }
+        for (id in intArrayOf(R.id.chatClose, R.id.chatMore, R.id.chatSend, R.id.chatAttach, R.id.chatCamera, R.id.chatVoice)) {
             findViewById<ImageButton>(id).apply {
                 backgroundTintList = ColorStateList.valueOf(COLOR_CONTROL)
                 imageTintList = ColorStateList.valueOf(Color.WHITE)
@@ -1896,6 +2045,10 @@ class MainActivity : AppCompatActivity() {
         aimButton.backgroundTintList = ColorStateList.valueOf(COLOR_CONTROL)
         aimButton.imageTintList = ColorStateList.valueOf(Color.WHITE)
         aimButton.setOnClickListener { setViewLocked(!viewLocked) }
+        spotsButton = findViewById(R.id.spotsButton)
+        spotsButton.backgroundTintList = ColorStateList.valueOf(COLOR_CONTROL)
+        spotsButton.imageTintList = ColorStateList.valueOf(Color.WHITE)
+        spotsButton.setOnClickListener { showViewpoints() }
         callButton.setOnClickListener {
             when (phase) {
                 // Outside a call the green call button joins with voice only.
@@ -3804,7 +3957,7 @@ class MainActivity : AppCompatActivity() {
         showing.filter { it !== large }.forEach { root.bringChildToFront(it) }
         // The settings card and the cover behind it go on top of everything, so a tap anywhere
         // outside the card lands on the cover and closes the settings.
-        listOf(topBar, findViewById<View>(R.id.lockHint), aimMarker, controlBar, chatPanel, backButton, roomTitle, lockButton, shareButton, aimButton, lowPowerButton, roomsPanel, addRoomButton, setupScrim, settingsButton, setupPanel)
+        listOf(topBar, findViewById<View>(R.id.lockHint), aimMarker, controlBar, chatPanel, backButton, roomTitle, lockButton, shareButton, aimButton, spotsButton, lowPowerButton, roomsPanel, addRoomButton, setupScrim, settingsButton, setupPanel)
             .forEach { root.bringChildToFront(it) }
         previewPlaceholder.visibility = if (haveSelf) View.GONE else View.VISIBLE
         root.post { placeAimMarker() }
@@ -3820,12 +3973,14 @@ class MainActivity : AppCompatActivity() {
         var startY = 0f
         var moved = false
         feed.setOnTouchListener { view, event ->
-            // This phone's own 360 picture, full screen during a call: a touch points everyone's view there.
-            if (view === selfFeed && view.tag == null && phase == Phase.IN_CALL) {
-                if (event.actionMasked != android.view.MotionEvent.ACTION_UP &&
-                    event.actionMasked != android.view.MotionEvent.ACTION_CANCEL
-                ) {
-                    aimAt(event.x, event.y)
+            // This phone's own 360 picture, full screen: a drag turns the view, for everyone watching too.
+            if (view === selfFeed && view.tag == null) {
+                when (event.actionMasked) {
+                    android.view.MotionEvent.ACTION_DOWN -> { downX = event.x; downY = event.y }
+                    android.view.MotionEvent.ACTION_MOVE -> {
+                        turnViewBy(event.x - downX, event.y - downY)
+                        downX = event.x; downY = event.y
+                    }
                 }
                 return@setOnTouchListener true
             }
@@ -4440,6 +4595,7 @@ class MainActivity : AppCompatActivity() {
         updateFloatingCall()
         // The view lock is for a call with the 360 camera; a new call starts unlocked.
         val inCall = newPhase == Phase.IN_CALL || newPhase == Phase.STARTING_CALL
+        if (!inCall && followingMovement) setFollowingMovement(false)
         if (!inCall && viewLocked) {
             viewLocked = false
             aimButton.backgroundTintList = ColorStateList.valueOf(COLOR_CONTROL)
@@ -4452,9 +4608,13 @@ class MainActivity : AppCompatActivity() {
     /** Who else is in the call, by place; someone talking without a camera counts too. */
     private val remotePresent = BooleanArray(PLACES)
 
+    /** How many other devices are in the call, watchers included, as the server last counted. */
+    @Volatile
+    private var othersInCall = 0
+
     /** While a call is up and nobody else has joined, says so over this phone's own picture. */
     private fun showWaiting() {
-        val alone = phase == Phase.IN_CALL && remotePresent.none { it }
+        val alone = phase == Phase.IN_CALL && remotePresent.none { it } && othersInCall == 0
         findViewById<View>(R.id.waitingText).visibility = if (alone) View.VISIBLE else View.GONE
     }
 
@@ -4494,6 +4654,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun log(message: String) {
         android.util.Log.d(TAG, message)
+        if (message.isNotBlank()) CrashReports.note(message)
         logText.append("${timeFormat.format(Date())}  $message\n")
         logScroll.post { logScroll.fullScroll(View.FOCUS_DOWN) }
     }

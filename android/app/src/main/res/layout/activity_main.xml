@@ -244,6 +244,20 @@
         android:src="@drawable/ic_aim"
         android:visibility="gone" />
 
+    <!-- During a call with the 360 camera: the saved viewpoints, to turn everyone's view to one or save this one. -->
+    <ImageButton
+        android:id="@+id/spotsButton"
+        android:layout_width="40dp"
+        android:layout_height="40dp"
+        android:layout_gravity="top|start"
+        android:layout_marginStart="252dp"
+        android:layout_marginTop="12dp"
+        android:background="@drawable/round_button"
+        android:contentDescription="@string/viewpoints"
+        android:padding="8dp"
+        android:src="@drawable/ic_place"
+        android:visibility="gone" />
+
     <!-- On a room's start screen, beside the back arrow: the room's name. A tap offers to share it. -->
     <TextView
         android:id="@+id/roomTitle"
@@ -543,11 +557,16 @@
         android:padding="8dp"
         android:visibility="gone">
 
+        <!-- The messages, with the cross that closes the chat in their top corner. -->
+        <FrameLayout
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_weight="1">
+
         <ScrollView
             android:id="@+id/chatScroll"
             android:layout_width="match_parent"
-            android:layout_height="0dp"
-            android:layout_weight="1"
+            android:layout_height="match_parent"
             android:fillViewport="true">
 
             <!-- One rounded bubble per message, added by code; the newest sits at the bottom. -->
@@ -570,6 +589,18 @@
                     android:textColor="#99FFFFFF" />
             </LinearLayout>
         </ScrollView>
+
+            <ImageButton
+                android:id="@+id/chatClose"
+                android:layout_width="32dp"
+                android:layout_height="32dp"
+                android:layout_gravity="top|end"
+                android:background="@drawable/round_button"
+                android:backgroundTint="#B3404878"
+                android:contentDescription="@string/chat_close"
+                android:padding="7dp"
+                android:src="@drawable/ic_close" />
+        </FrameLayout>
 
         <!-- Shown to someone reading further back when the chat has newer messages below. -->
         <TextView
@@ -620,14 +651,15 @@
             android:gravity="center_vertical"
             android:orientation="horizontal">
 
+            <!-- Brings out attach, camera and voice, which are put away to leave the row to the message field. -->
             <ImageButton
-                android:id="@+id/chatClose"
+                android:id="@+id/chatMore"
                 android:layout_width="40dp"
                 android:layout_height="40dp"
                 android:background="@drawable/round_button"
-                android:contentDescription="@string/chat_close"
+                android:contentDescription="@string/chat_more"
                 android:padding="8dp"
-                android:src="@drawable/ic_close" />
+                android:src="@drawable/ic_expand" />
 
             <ImageButton
                 android:id="@+id/chatAttach"
@@ -637,7 +669,8 @@
                 android:background="@drawable/round_button"
                 android:contentDescription="@string/chat_attach"
                 android:padding="8dp"
-                android:src="@drawable/ic_attach" />
+                android:src="@drawable/ic_attach"
+                android:visibility="gone" />
 
             <ImageButton
                 android:id="@+id/chatCamera"
@@ -647,7 +680,8 @@
                 android:background="@drawable/round_button"
                 android:contentDescription="@string/chat_photo"
                 android:padding="8dp"
-                android:src="@drawable/ic_photo_camera" />
+                android:src="@drawable/ic_photo_camera"
+                android:visibility="gone" />
 
             <!-- Held to record a voice message; let go to send, slide off to cancel. -->
             <ImageButton
@@ -658,7 +692,8 @@
                 android:background="@drawable/round_button"
                 android:contentDescription="Hold to record a voice message"
                 android:padding="8dp"
-                android:src="@drawable/ic_mic" />
+                android:src="@drawable/ic_mic"
+                android:visibility="gone" />
 
             <EditText
                 android:id="@+id/chatInput"

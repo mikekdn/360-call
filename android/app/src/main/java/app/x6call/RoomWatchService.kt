@@ -48,7 +48,10 @@ class RoomWatchService : Service() {
             stopSelf()
             return START_NOT_STICKY
         }
-        showListening(room)
+        if (!showListening(room)) {
+            stopSelf()
+            return START_NOT_STICKY
+        }
         if (!watching) {
             watching = true
             // If Android restarted this service by itself, the app has not set the password yet.
@@ -172,7 +175,12 @@ class RoomWatchService : Service() {
         manager.notify(CALL_ID, notification)
     }
 
-    private fun showListening(room: String) {
+    /**
+     * False if Android refused the standing notice: it does when it restarts this service by
+     * itself while the app is in the background (after an update, say), and the refusal would
+     * otherwise end the whole app. Listening starts again when the app is next opened.
+     */
+    private fun showListening(room: String): Boolean {
         val manager = getSystemService(NotificationManager::class.java)
         manager.createNotificationChannel(
             NotificationChannel(CHANNEL_LISTENING, getString(R.string.notify_channel_listening), NotificationManager.IMPORTANCE_MIN),
@@ -185,7 +193,7 @@ class RoomWatchService : Service() {
             .setShowWhen(false)
             .build()
         val type = if (Build.VERSION.SDK_INT >= 34) ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE else 0
-        ServiceCompat.startForeground(this, LISTENING_ID, notification, type)
+        return runCatching { ServiceCompat.startForeground(this, LISTENING_ID, notification, type) }.isSuccess
     }
 
     companion object {

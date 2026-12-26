@@ -56,6 +56,9 @@
     <string name="update_now">Update</string>
     <string name="update_later">Later</string>
     <string name="lock_view">Lock everyone\'s view to where you point it</string>
+    <string name="chat_more">Show attach, camera and voice message</string>
+    <string name="chat_less">Hide attach, camera and voice message</string>
+    <string name="viewpoints">Viewpoints</string>
     <string name="unlock_view">Let viewers turn the view again</string>
     <string name="lock_screen">Lock the screen</string>
     <string name="lock_hint">Locked. Press volume up and down together to unlock.</string>

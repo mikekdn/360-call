@@ -10,6 +10,7 @@ import com.arashivision.sdk.media.InstaMediaSDK
 class CallApplication : Application() {
     override fun onCreate() {
         super.onCreate()
+        CrashReports.install(this)
         val cache = externalCacheDir?.absolutePath
         InstaCameraSDK.init(this) {
             cacheDir = cache
