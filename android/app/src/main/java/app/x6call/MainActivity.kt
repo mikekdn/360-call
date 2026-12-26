@@ -3532,6 +3532,13 @@ class MainActivity : AppCompatActivity() {
                 // Written in the chat so that others' phones can tell them (RoomWatchService).
                 if (myName.isNotBlank()) launch { chat.send(myName, "$myName ${RoomWatchService.JOINED}", info = true) }
                 launch { followHostLook(server, room) }
+                // On a poor connection the others' video is dropped and their sound kept; said
+                // on screen, where a tap asks for video again.
+                launch {
+                    val note = findViewById<TextView>(R.id.soundOnlyNote)
+                    note.setOnClickListener { sender.tryVideoAgain() }
+                    sender.watchQuality { soundOnly -> note.visibility = if (soundOnly) View.VISIBLE else View.GONE }
+                }
                 // Everyone else in the call sends from a numbered place; listen to all of them.
                 remoteFeeds.forEachIndexed { index, feed ->
                     launch {
@@ -4149,18 +4156,26 @@ class MainActivity : AppCompatActivity() {
         })
         for ((line, page) in lines) {
             val (name, why, allowed) = line
-            list.addView(TextView(this).apply {
-                text = android.text.SpannableStringBuilder("$name   ").apply {
-                    val from = length
-                    append(if (allowed) "Allowed" else "Not allowed")
-                    setSpan(android.text.style.ForegroundColorSpan(if (allowed) Color.rgb(0x5C, 0xD6, 0x7A) else Color.rgb(0xFF, 0x9C, 0x94)), from, length, 0)
-                    val small = length
-                    append("\n$why")
-                    setSpan(android.text.style.RelativeSizeSpan(0.8f), small, length, 0)
-                    setSpan(android.text.style.ForegroundColorSpan(Color.argb(0x99, 0xFF, 0xFF, 0xFF)), small, length, 0)
-                }
-                textSize = 15f
-                setTextColor(Color.WHITE)
+            // The name and what it is for on the left; whether it is allowed at the right end.
+            list.addView(android.widget.LinearLayout(this).apply {
+                orientation = android.widget.LinearLayout.HORIZONTAL
+                gravity = android.view.Gravity.CENTER_VERTICAL
+                addView(TextView(context).apply {
+                    text = android.text.SpannableStringBuilder(name).apply {
+                        val small = length
+                        append("\n$why")
+                        setSpan(android.text.style.RelativeSizeSpan(0.8f), small, length, 0)
+                        setSpan(android.text.style.ForegroundColorSpan(Color.argb(0x99, 0xFF, 0xFF, 0xFF)), small, length, 0)
+                    }
+                    textSize = 15f
+                    setTextColor(Color.WHITE)
+                }, android.widget.LinearLayout.LayoutParams(0, android.widget.LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+                addView(TextView(context).apply {
+                    text = if (allowed) "Allowed" else "Not allowed"
+                    textSize = 15f
+                    setTextColor(if (allowed) Color.rgb(0x5C, 0xD6, 0x7A) else Color.rgb(0xFF, 0x9C, 0x94))
+                    setPadding(dp(12), 0, 0, 0)
+                })
                 setBackgroundResource(R.drawable.pill_input)
                 setPadding(dp(16), dp(8), dp(16), dp(8))
                 contentDescription = "$name: ${if (allowed) "allowed" else "not allowed"}. Opens the phone's settings."

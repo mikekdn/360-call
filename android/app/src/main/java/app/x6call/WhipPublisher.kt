@@ -21,6 +21,7 @@ import org.webrtc.MediaStreamTrack
 import org.webrtc.PeerConnection
 import org.webrtc.PeerConnectionFactory
 import org.webrtc.RtpParameters
+import org.webrtc.RtpSender
 import org.webrtc.RtpTransceiver
 import org.webrtc.SdpObserver
 import org.webrtc.SessionDescription
@@ -177,12 +178,13 @@ class WhipPublisher(context: Context, private val log: (String) -> Unit) {
         val videoTransceiver = pc.addTransceiver(track, sendOnly)
         preferH264(videoTransceiver)
 
+        var soundSender: RtpSender? = null
         if (withAudio) {
             val source = factory.createAudioSource(MediaConstraints())
             audioSource = source
             audioTrack = factory.createAudioTrack("mic", source).also {
                 it.setEnabled(!microphoneMuted)
-                pc.addTransceiver(it, sendOnly)
+                soundSender = pc.addTransceiver(it, sendOnly).sender
             }
         }
 
@@ -202,7 +204,111 @@ class WhipPublisher(context: Context, private val log: (String) -> Unit) {
         parameters.degradationPreference = RtpParameters.DegradationPreference.MAINTAIN_RESOLUTION
         parameters.encodings.forEach { it.maxBitrateBps = maxBitrateBps }
         sender.parameters = parameters
+        // Sound first: when the connection is short, the picture gives way and the talking goes on.
+        rankSender(sender, sound = false)
+        soundSender?.let { rankSender(it, sound = true) }
+        Unit
     }.onFailure { stop() }
+
+    // -----------------------------------------------------------------------------------------
+    // Sound only on a poor connection. While a tenth or more of what arrives from the other
+    // people is being lost, their video is no longer asked for: each link is made again for
+    // sound alone. Video is tried again once the sound has been clean and a wait has passed; the
+    // wait doubles, up to a few minutes, each time video has to be given up again soon after.
+    // -----------------------------------------------------------------------------------------
+    /** True while only the other people's sound is being taken. */
+    @Volatile
+    var soundOnly = false
+        private set
+    private var soundOnlySince = 0L
+    private var videoBackAt = 0L
+    private var videoWaitMs = VIDEO_WAIT_FIRST_MS
+
+    private fun setSoundOnly(on: Boolean) {
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (on) {
+            // Given up again soon after video came back: wait longer before the next try.
+            videoWaitMs = if (videoBackAt != 0L && now - videoBackAt < 60_000) minOf(videoWaitMs * 2, VIDEO_WAIT_MAX_MS) else VIDEO_WAIT_FIRST_MS
+            soundOnlySince = now
+        } else videoBackAt = now
+        soundOnly = on // every listener sees this within a moment and makes its link again
+        log(if (on) "Poor connection: taking sound only" else "Asking for video again")
+    }
+
+    /** The person asked for video back now, whatever the connection was like. */
+    fun tryVideoAgain() {
+        if (!soundOnly) return
+        setSoundOnly(false)
+        videoBackAt = 0L
+        videoWaitMs = VIDEO_WAIT_FIRST_MS
+    }
+
+    /**
+     * Watches what arrives from the other people for as long as it runs, and switches [soundOnly]
+     * on and off. [onChange] is told on the calling thread each time it changes, also when
+     * [tryVideoAgain] changed it. Run next to the [listen] calls, on the main thread.
+     */
+    suspend fun watchQuality(onChange: (Boolean) -> Unit) {
+        var before = mapOf<String, Pair<Long, Long>>() // link and stream -> lost, arrived
+        var poor = 0
+        var fine = 0
+        var told = soundOnly
+        try {
+            while (true) {
+                delay(QUALITY_EVERY_MS)
+                if (told != soundOnly) { told = soundOnly; poor = 0; fine = 0; before = emptyMap(); onChange(told) }
+                val links = listeners.mapNotNull { it.peer }
+                val now = mutableMapOf<String, Pair<Long, Long>>()
+                var soundLost = 0L; var soundGot = 0L; var videoLost = 0L; var videoGot = 0L
+                for (pc in links) {
+                    for ((id, kind, counts) in arriving(pc)) {
+                        val key = "${System.identityHashCode(pc)} $id"
+                        now[key] = counts
+                        val was = before[key] ?: continue
+                        val lost = (counts.first - was.first).coerceAtLeast(0)
+                        val got = (counts.second - was.second).coerceAtLeast(0)
+                        if (kind == "audio") { soundLost += lost; soundGot += got } else { videoLost += lost; videoGot += got }
+                    }
+                }
+                before = now
+                val share = { lost: Long, got: Long -> if (lost + got >= 20) lost.toDouble() / (lost + got) else null }
+                val sinceGivenUp = android.os.SystemClock.elapsedRealtime() - soundOnlySince
+                if (!soundOnly) {
+                    val all = share(soundLost + videoLost, soundGot + videoGot)
+                    // (Only worth doing while video is arriving at all.)
+                    poor = if (all != null && all >= LOSS_TOO_MUCH && videoLost + videoGot > 0) poor + 1 else 0
+                    if (poor >= TICKS_TO_DECIDE) setSoundOnly(true)
+                } else {
+                    val sound = share(soundLost, soundGot)
+                    fine = if (sound == null) fine else if (sound <= LOSS_FINE) fine + 1 else 0
+                    // (With nobody left to listen to there is nothing to judge by, so video is asked for again.)
+                    if ((fine >= TICKS_TO_DECIDE || links.isEmpty()) && sinceGivenUp >= videoWaitMs) setSoundOnly(false)
+                }
+            }
+        } finally {
+            soundOnly = false
+            if (told) onChange(false)
+        }
+    }
+
+    /** What has arrived on [pc] so far and what was lost on the way: stream, kind, (lost, arrived). */
+    private suspend fun arriving(pc: PeerConnection): List<Triple<String, String, Pair<Long, Long>>> =
+        withTimeoutOrNull(1000) {
+            suspendCancellableCoroutine { continuation ->
+                // (A link closed in the meantime may never answer: hence the time limit.)
+                runCatching {
+                    pc.getStats { report ->
+                        val found = report.statsMap.values.filter { it.type == "inbound-rtp" }.mapNotNull { stat ->
+                            val kind = stat.members["kind"] as? String ?: return@mapNotNull null
+                            val lost = (stat.members["packetsLost"] as? Number)?.toLong() ?: 0L
+                            val got = (stat.members["packetsReceived"] as? Number)?.toLong() ?: 0L
+                            Triple(stat.id, kind, lost to got)
+                        }
+                        if (continuation.isActive) continuation.resume(found)
+                    }
+                }.onFailure { if (continuation.isActive) continuation.resume(emptyList()) }
+            }
+        } ?: emptyList()
 
     /**
      * Plays and shows one other person in the call. Each person publishes their microphone, and
@@ -221,8 +327,10 @@ class WhipPublisher(context: Context, private val log: (String) -> Unit) {
     ) {
         val listener = Listener(onVideo)
         listeners += listener
+        var present = false
         try {
             while (true) {
+                val onlySound = soundOnly // this link is made for sound alone, or with their picture
                 val gatheringDone = CompletableDeferred<Unit>()
                 val ended = CompletableDeferred<Unit>()
                 val interrupted = java.util.concurrent.atomic.AtomicBoolean(false)
@@ -260,8 +368,8 @@ class WhipPublisher(context: Context, private val log: (String) -> Unit) {
                 // A picture arrives only if the person shares their camera.
                 val receiveOnly = RtpTransceiver.RtpTransceiverInit(RtpTransceiver.RtpTransceiverDirection.RECV_ONLY)
                 pc.addTransceiver(MediaStreamTrack.MediaType.MEDIA_TYPE_AUDIO, receiveOnly)
-                val videoIn = pc.addTransceiver(MediaStreamTrack.MediaType.MEDIA_TYPE_VIDEO, receiveOnly)
-                (videoIn.receiver.track() as? VideoTrack)?.addSink { frame ->
+                val videoIn = if (onlySound) null else pc.addTransceiver(MediaStreamTrack.MediaType.MEDIA_TYPE_VIDEO, receiveOnly)
+                (videoIn?.receiver?.track() as? VideoTrack)?.addSink { frame ->
                     // A last frame can still arrive while this link is being closed; it must not
                     // announce a picture that is already gone.
                     if (listener.peer !== pc) return@addSink
@@ -279,26 +387,32 @@ class WhipPublisher(context: Context, private val log: (String) -> Unit) {
                 if (reply != null && listener.peer === pc) {
                     listener.sessionUrl = reply.first
                     pc.setRemoteAwait(SessionDescription(SessionDescription.Type.ANSWER, reply.second))
-                    log("Someone joined the call")
-                    onPresent(true)
-                    try {
-                        // Stay with this person through a short gap in the connection (a weak
-                        // signal, a hop between Wi-Fi and mobile data); only a gap that lasts, or
-                        // a link that is plainly over, counts as them having left.
-                        var gapMs = 0L
-                        while (!ended.isCompleted && gapMs < LISTEN_GAP_ALLOWED_MS) {
-                            delay(LISTEN_GAP_CHECK_MS)
-                            gapMs = if (interrupted.get()) gapMs + LISTEN_GAP_CHECK_MS else 0L
-                        }
-                    } finally {
-                        onPresent(false)
+                    if (!present) {
+                        present = true
+                        log("Someone joined the call")
+                        onPresent(true)
                     }
+                    // Stay with this person through a short gap in the connection (a weak
+                    // signal, a hop between Wi-Fi and mobile data); only a gap that lasts, or
+                    // a link that is plainly over, counts as them having left. A change between
+                    // sound only and sound with picture ends this link too, to make it again.
+                    var gapMs = 0L
+                    while (!ended.isCompleted && gapMs < LISTEN_GAP_ALLOWED_MS && soundOnly == onlySound) {
+                        delay(LISTEN_GAP_CHECK_MS)
+                        gapMs = if (interrupted.get()) gapMs + LISTEN_GAP_CHECK_MS else 0L
+                    }
+                }
+                val remaking = present && soundOnly != onlySound // the same person, linked again at once
+                if (present && !remaking) {
+                    present = false
+                    onPresent(false)
                     log("Someone left the call")
                 }
                 close(listener)
-                delay(LISTEN_RETRY_MS)
+                if (!remaking) delay(LISTEN_RETRY_MS)
             }
         } finally {
+            if (present) onPresent(false)
             close(listener)
             listeners -= listener
         }
@@ -381,7 +495,9 @@ class WhipPublisher(context: Context, private val log: (String) -> Unit) {
                 parameters.degradationPreference = RtpParameters.DegradationPreference.MAINTAIN_RESOLUTION
                 parameters.encodings.forEach { it.maxBitrateBps = maxBitrateBps }
                 sender.parameters = parameters
+                rankSender(sender, sound = false)
             }
+            pc.senders.firstOrNull { it.track()?.kind() == "audio" }?.let { rankSender(it, sound = true) }
             return id to pc.localDescription.description
         } catch (problem: Throwable) {
             dropViewer(id)
@@ -515,6 +631,13 @@ class WhipPublisher(context: Context, private val log: (String) -> Unit) {
         const val MAX_FRAME_RATE = 30
         const val ICE_GATHERING_TIMEOUT_MS = 3000L
         const val HTTP_TIMEOUT_MS = 5000
+        // Sound only on a poor connection (must match the page: viewer/index.html).
+        const val QUALITY_EVERY_MS = 2000L
+        const val LOSS_TOO_MUCH = 0.10
+        const val LOSS_FINE = 0.03
+        const val TICKS_TO_DECIDE = 3
+        const val VIDEO_WAIT_FIRST_MS = 20_000L
+        const val VIDEO_WAIT_MAX_MS = 160_000L
         const val LISTEN_RETRY_MS = 2000L
         /** How long another person's link may be interrupted before they count as gone. */
         const val LISTEN_GAP_ALLOWED_MS = 6000L
@@ -549,6 +672,34 @@ internal suspend fun PeerConnection.createAnswerAwait(): SessionDescription =
     suspendCancellableCoroutine<Result<SessionDescription?>> { continuation ->
         createAnswer(SdpResult { continuation.resume(it) }, MediaConstraints())
     }.getOrThrow() ?: error("createAnswer returned nothing")
+
+/**
+ * Sound first: marks what [sender] sends as the part to keep going ([sound]) or the part that
+ * gives way when the connection is short (the picture).
+ */
+internal fun rankSender(sender: RtpSender, sound: Boolean) {
+    runCatching {
+        val parameters = sender.parameters
+        parameters.encodings.forEach {
+            it.networkPriority = if (sound) 3 else 1 // org.webrtc.Priority: HIGH, LOW
+            it.bitratePriority = if (sound) 4.0 else 1.0
+        }
+        sender.parameters = parameters
+    }
+}
+
+/**
+ * Asks for the sound on [transceiver] to carry a second copy of each packet ("RED"), which covers
+ * lost packets without waiting for a resend. Used where both ends decide for themselves (a
+ * phone-to-phone call); a room's media server does not take it. Call before the offer or answer.
+ */
+internal fun preferRedundantSound(factory: PeerConnectionFactory, transceiver: RtpTransceiver) {
+    runCatching {
+        val codecs = factory.getRtpSenderCapabilities(MediaStreamTrack.MediaType.MEDIA_TYPE_AUDIO).codecs
+        val (doubled, rest) = codecs.partition { it.name.equals("red", ignoreCase = true) }
+        if (doubled.isNotEmpty()) transceiver.setCodecPreferences(doubled + rest)
+    }
+}
 
 internal suspend fun PeerConnection.createOfferAwait(): SessionDescription =
     suspendCancellableCoroutine<Result<SessionDescription?>> { continuation ->

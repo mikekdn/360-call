@@ -259,6 +259,9 @@
   #roomMenu span { margin: 0 6px 6px; opacity: .8; white-space: pre-line; }
   #roomMenu span.error { color: #ff9c94; opacity: 1; }
   #roomMenu span:empty { display: none; }
+  #roomMenu button.stated { display: flex; align-items: center; justify-content: space-between; gap: 12px; text-align: left; }
+  #roomMenu button.stated span { margin: 0; opacity: 1; color: #ff9c94; }
+  #roomMenu button.stated span.good { color: #5cd67a; }
   #roomMenu input { flex: none; height: 48px; box-sizing: border-box; font: inherit; font-size: 16px;
     color: #fff; background: rgba(255, 255, 255, .15); border: 0; border-radius: 24px; padding: 0 18px; outline: none; }
   #roomMenu input::placeholder { color: rgba(255, 255, 255, .6); }
@@ -342,6 +345,13 @@
     max-width: 86%; box-sizing: border-box; padding: 8px 16px; border-radius: 18px; background: rgba(0, 0, 0, .55);
     text-align: center; pointer-events: none; transition: opacity .3s; }
   #status:empty { display: none; }
+  body.start #soundOnlyNote { display: none; } /* only said over the call, not over the list of rooms */
+  #soundOnlyNote { position: fixed; z-index: 8; left: 50%; top: calc(64px + env(safe-area-inset-top)); transform: translateX(-50%);
+    display: flex; align-items: center; gap: 10px; padding: 6px 6px 6px 16px; border-radius: 22px; white-space: nowrap;
+    background: rgba(20, 22, 48, .88); color: #fff; font-size: 14px; box-shadow: 0 4px 16px rgba(0, 0, 0, .35); }
+  #soundOnlyNote[hidden] { display: none; }
+  #soundOnlyNote button { height: 32px; padding: 0 14px; border: 0; border-radius: 16px; background: rgba(255, 255, 255, .2);
+    color: #fff; font: inherit; font-size: 13px; cursor: pointer; }
   /* Shown while nobody else is in the room: a soft backdrop instead of a black screen. */
   #waiting { position: fixed; inset: 0; z-index: 1; display: flex; flex-direction: column; align-items: center;
     justify-content: center; gap: 18px; pointer-events: none; text-align: center;
@@ -441,6 +451,8 @@
   <span id="waitingRoom"></span>
 </div>
 <div id="status">Starting…</div>
+<!-- Shown while the connection is too poor for video and only sound is being taken. -->
+<div id="soundOnlyNote" hidden><span>Poor connection: sound only</span><button id="soundOnlyTry" type="button">Try video</button></div>
 <div id="corner">
   <button id="lock" class="round" hidden></button>
   <button id="lowPower" class="round" hidden></button>
@@ -1117,7 +1129,7 @@ function closeSharp() {
 }
 async function watchSharp() {
   closeSharp();
-  if (!has360 || !looksUrl) return;
+  if (!has360 || !looksUrl || soundOnly) return;
   const again = () => { if (sharpPeer === pc) { closeSharp(); sharpTimer = setTimeout(watchSharp, 3000); } };
   const pc = new RTCPeerConnection();
   let gap = null;
@@ -1313,6 +1325,45 @@ function waitForIceGathering(pc) {
   });
 }
 
+// ---------------------------------------------------------------------------------------------
+// Sound first. Three things keep the talking going when the connection is poor:
+//  - what this page sends marks its sound as the important part and its video as the part to
+//    give way (soundFirst);
+//  - on a phone-to-phone call the sound goes out with a second copy of each packet where both
+//    ends can ("RED": the media server of a room does not take it, so there Opus's own repair
+//    is what there is) (preferRedundantSound);
+//  - when what arrives is losing a lot, this page stops asking for video and takes the sound
+//    alone, then tries video again after a while (soundOnly, watchQuality below).
+// ---------------------------------------------------------------------------------------------
+/** After a link is set up: sound first in line, video last, for whatever [pc] sends. */
+function soundFirst(pc) {
+  pc.getTransceivers().forEach((transceiver) => {
+    const kind = (transceiver.sender.track || transceiver.receiver.track || {}).kind;
+    if (kind !== 'audio' && kind !== 'video' || !['sendonly', 'sendrecv'].includes(transceiver.direction)) return;
+    try {
+      const parameters = transceiver.sender.getParameters();
+      if (!parameters.encodings || !parameters.encodings.length) return;
+      const rank = kind === 'audio' ? 'high' : 'low';
+      parameters.encodings.forEach((encoding) => { encoding.priority = rank; encoding.networkPriority = rank; });
+      transceiver.sender.setParameters(parameters).catch(() => {});
+    } catch (error) { /* a browser that has no such setting sends as before */ }
+  });
+}
+/** Before an offer or answer is made: asks for the sound to carry a second copy of each packet. */
+function preferRedundantSound(pc) {
+  try {
+    const known = RTCRtpReceiver.getCapabilities('audio').codecs;
+    const doubled = known.filter((codec) => codec.mimeType.toLowerCase() === 'audio/red');
+    if (!doubled.length) return;
+    const rest = known.filter((codec) => codec.mimeType.toLowerCase() !== 'audio/red');
+    pc.getTransceivers().forEach((transceiver) => {
+      if ((transceiver.receiver.track || {}).kind !== 'audio' || !transceiver.setCodecPreferences) return;
+      try { transceiver.setCodecPreferences([...doubled, ...rest]); } catch (error) { /* stays as it was */ }
+    });
+  } catch (error) { /* a browser without it uses plain Opus */ }
+}
+let soundOnly = false; // true while the connection is too poor for video: only sound is asked for
+
 async function connect() {
   let pc;
   try {
@@ -1322,7 +1373,7 @@ async function connect() {
     return;
   }
   peer = pc;
-  pc.addTransceiver('video', { direction: 'recvonly' });
+  if (!soundOnly) pc.addTransceiver('video', { direction: 'recvonly' });
   pc.addTransceiver('audio', { direction: 'recvonly' });
 
   const stream = new MediaStream();
@@ -1568,6 +1619,7 @@ async function startTalking() {
     const location = response.headers.get('Location');
     if (location) talkSession = new URL(location, url).href;
     await pc.setRemoteDescription({ type: 'answer', sdp: await response.text() });
+    soundFirst(pc);
     // Hearing the other side is the point of talking, so turn their sound on as well.
     if (video.muted) soundBtn.click();
   } catch (error) {
@@ -1778,7 +1830,7 @@ async function watchPlace(number) {
   let gap = null;
   place.pc = pc;
   pc.addTransceiver('audio', { direction: 'recvonly' });
-  pc.addTransceiver('video', { direction: 'recvonly' });
+  if (!soundOnly) pc.addTransceiver('video', { direction: 'recvonly' });
   const el = document.createElement('video');
   el.className = 'tile';
   el.playsInline = true;
@@ -1822,6 +1874,67 @@ async function watchPlace(number) {
     retry();
   }
 }
+
+// Sound only on a poor connection. Every two seconds the page counts what arrived and what was
+// lost on everything it is watching. When a tenth or more is lost three times running, it stops
+// asking for video (each link is made again for sound alone) and says so. It tries video again
+// by itself once the sound has been clean and a wait has passed; the wait doubles, up to a few
+// minutes, each time video has to be given up again soon after.
+const QUALITY_EVERY_MS = 2000;
+const LOSS_TOO_MUCH = 0.10, LOSS_FINE = 0.03, TICKS_TO_DECIDE = 3;
+const VIDEO_WAIT_FIRST_MS = 20000, VIDEO_WAIT_MAX_MS = 160000;
+const soundOnlyNote = document.getElementById('soundOnlyNote');
+let countedBefore = new WeakMap(); // link -> Map(stream id -> { lost, got })
+let poorTicks = 0, fineTicks = 0, soundOnlySince = 0, videoBackAt = 0, videoWaitMs = VIDEO_WAIT_FIRST_MS;
+function setSoundOnly(on) {
+  if (soundOnly === on) return;
+  soundOnly = on;
+  poorTicks = fineTicks = 0;
+  countedBefore = new WeakMap();
+  if (on) {
+    // Given up again soon after video came back: wait longer before the next try.
+    videoWaitMs = videoBackAt && Date.now() - videoBackAt < 60000 ? Math.min(videoWaitMs * 2, VIDEO_WAIT_MAX_MS) : VIDEO_WAIT_FIRST_MS;
+    soundOnlySince = Date.now();
+  } else videoBackAt = Date.now();
+  soundOnlyNote.hidden = !on;
+  // Every link is made again, with or without video.
+  if (peer) { clearTimeout(retryTimer); clearTimeout(gapTimer); peer.close(); peer = null; connect(); }
+  places.forEach((place, number) => { if (number && (place.pc || place.timer)) watchPlace(number); });
+  watchSharp();
+}
+document.getElementById('soundOnlyTry').addEventListener('click', () => { videoWaitMs = VIDEO_WAIT_FIRST_MS; videoBackAt = 0; setSoundOnly(false); });
+async function watchQuality() {
+  const links = [peer, ...places.map((place) => place.pc)].filter((pc) => pc && pc.connectionState === 'connected');
+  const sum = { audio: { lost: 0, got: 0 }, video: { lost: 0, got: 0 } };
+  for (const pc of links) {
+    let stats;
+    try { stats = await pc.getStats(); } catch (error) { continue; }
+    const before = countedBefore.get(pc) || new Map();
+    countedBefore.set(pc, before);
+    stats.forEach((report) => {
+      if (report.type !== 'inbound-rtp' || !sum[report.kind]) return;
+      const was = before.get(report.id);
+      before.set(report.id, { lost: report.packetsLost || 0, got: report.packetsReceived || 0 });
+      if (!was) return;
+      sum[report.kind].lost += Math.max(0, (report.packetsLost || 0) - was.lost);
+      sum[report.kind].got += Math.max(0, (report.packetsReceived || 0) - was.got);
+    });
+  }
+  const share = (count) => (count.lost + count.got >= 20 ? count.lost / (count.lost + count.got) : null);
+  if (!soundOnly) {
+    const all = share({ lost: sum.audio.lost + sum.video.lost, got: sum.audio.got + sum.video.got });
+    // (Only worth doing while video is arriving at all.)
+    poorTicks = all !== null && all >= LOSS_TOO_MUCH && sum.video.lost + sum.video.got > 0 ? poorTicks + 1 : 0;
+    if (poorTicks >= TICKS_TO_DECIDE) setSoundOnly(true);
+  } else {
+    const sound = share(sum.audio);
+    fineTicks = sound !== null && sound <= LOSS_FINE ? fineTicks + 1 : sound === null ? fineTicks : 0;
+    if (fineTicks >= TICKS_TO_DECIDE && Date.now() - soundOnlySince >= videoWaitMs) setSoundOnly(false);
+    // (Nothing to listen to any more, a room gone quiet: nothing to judge by, so video is asked for again.)
+    if (!links.length && Date.now() - soundOnlySince >= videoWaitMs) setSoundOnly(false);
+  }
+}
+setInterval(() => { watchQuality().catch(() => {}); }, QUALITY_EVERY_MS);
 
 // ---------------------------------------------------------------------------------------------
 // Text chat and names. The media server only carries sound and pictures, so chat is relayed by the
@@ -3674,6 +3787,8 @@ function showCard({ title = '', text = '', inputs = [], buttons = [] }) {
       if (button.name) made.setAttribute('aria-label', button.name);
       if (button.on) made.classList.add('on');
       if (button.wide) made.classList.add('wide');
+      // A value shown at the button's right end (the Permissions list: "Allowed", "Blocked").
+      if (button.state) { made.classList.add('stated'); made.append(make('span', { textContent: button.state, className: button.good ? 'good' : 'bad' })); }
       made.addEventListener('click', () => press(button));
       return made;
     }),
@@ -3709,9 +3824,9 @@ async function showPermissions() {
     title: 'Permissions',
     text: 'Tap one to have the browser ask.',
     buttons: [
-      { label: `Microphone: ${word[mic]}`, act: ask('microphone') },
-      { label: `Camera: ${word[camera]}`, act: ask('camera') },
-      { label: `Notifications: ${word[notes] || 'Unknown'}`, act: ask('notifications') },
+      { label: 'Microphone', state: word[mic], good: mic === 'granted', act: ask('microphone') },
+      { label: 'Camera', state: word[camera], good: camera === 'granted', act: ask('camera') },
+      { label: 'Notifications', state: word[notes] || 'Unknown', good: notes === 'granted', act: ask('notifications') },
     ],
   });
 }
@@ -4103,7 +4218,9 @@ async function directCall(code) {
       await pc.setRemoteDescription({ type: 'offer', sdp: (await offered.json()).text });
       // Able to send from the start, with nothing sent until the buttons switch something on.
       pc.getTransceivers().forEach((transceiver) => { if (transceiver.receiver.track.kind !== 'application') transceiver.direction = 'sendrecv'; });
+      preferRedundantSound(pc);
       await pc.setLocalDescription(await pc.createAnswer());
+      soundFirst(pc);
       await gathered();
       const left = await callFetch(at(code, 'answer'), { method: 'POST', headers: { 'Content-Type': 'text/plain' }, body: pc.localDescription.sdp });
       if (!left.ok) say('The host is no longer waiting. Ask them to host again.');
@@ -4112,6 +4229,7 @@ async function directCall(code) {
       pc.addTransceiver('audio', { direction: 'sendrecv' });
       pc.addTransceiver('video', { direction: 'sendrecv' });
       useChannel(pc.createDataChannel('chat'));
+      preferRedundantSound(pc);
       await pc.setLocalDescription(await pc.createOffer());
       await gathered();
       const left = await callFetch(at(mine, 'offer'), { method: 'POST', headers: { 'Content-Type': 'text/plain' }, body: pc.localDescription.sdp });
@@ -4123,7 +4241,7 @@ async function directCall(code) {
         const answer = await callFetch(at(mine, 'answer')).catch(() => null);
         if (answer && answer.ok) {
           const text = (await answer.json()).text;
-          if (text) { say('Connecting…'); await pc.setRemoteDescription({ type: 'answer', sdp: text }); return; }
+          if (text) { say('Connecting…'); await pc.setRemoteDescription({ type: 'answer', sdp: text }); soundFirst(pc); return; }
         } else if (answer && answer.status === 404) break;
         else await new Promise((resolve) => setTimeout(resolve, 2000));
       }

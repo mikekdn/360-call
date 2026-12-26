@@ -54,6 +54,23 @@
         android:textSize="18sp"
         android:visibility="gone" />
 
+    <!-- Shown while the connection is too poor for the others' video and only their sound is taken. -->
+    <TextView
+        android:id="@+id/soundOnlyNote"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="top|center_horizontal"
+        android:layout_marginTop="96dp"
+        android:background="@drawable/panel_background"
+        android:paddingStart="18dp"
+        android:paddingTop="10dp"
+        android:paddingEnd="18dp"
+        android:paddingBottom="10dp"
+        android:text="@string/sound_only_note"
+        android:textColor="#FFFFFF"
+        android:textSize="15sp"
+        android:visibility="gone" />
+
     <LinearLayout
         android:id="@+id/topBar"
         android:layout_width="match_parent"

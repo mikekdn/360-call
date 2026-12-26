@@ -88,6 +88,8 @@ class DirectCallActivity : AppCompatActivity() {
     private val egl: EglBase = EglBase.create()
     private lateinit var factory: PeerConnectionFactory
     private var peer: PeerConnection? = null
+    private var soundSender: org.webrtc.RtpSender? = null
+    private var pictureSender: org.webrtc.RtpSender? = null
     private var capturer: CameraVideoCapturer? = null
     private var cameraHelper: SurfaceTextureHelper? = null
     private var videoSource: org.webrtc.VideoSource? = null
@@ -518,14 +520,14 @@ class DirectCallActivity : AppCompatActivity() {
         // Both are part of the call from the start, switched off; the buttons switch them on.
         audioSource = factory.createAudioSource(MediaConstraints())
         audioTrack = factory.createAudioTrack("direct-audio", audioSource).apply { setEnabled(false) }
-        pc.addTrack(audioTrack)
+        soundSender = pc.addTrack(audioTrack)
         val source = factory.createVideoSource(false)
         videoSource = source
         videoTrack = factory.createVideoTrack("direct-video", source).apply {
             setEnabled(false)
             addSink(selfFeed)
         }
-        pc.addTrack(videoTrack)
+        pictureSender = pc.addTrack(videoTrack)
         runCatching {
             val cameras = Camera2Enumerator(this)
             val name = cameras.deviceNames.firstOrNull { cameras.isFrontFacing(it) } ?: cameras.deviceNames.first()
@@ -552,12 +554,29 @@ class DirectCallActivity : AppCompatActivity() {
         if (!answered.compareAndSet(false, true)) return
         say("Connecting…")
         pc.setRemoteAwait(SessionDescription(SessionDescription.Type.ANSWER, answer))
+        soundFirst()
+    }
+
+    /** Sound first: when the connection is short, the picture gives way and the talking goes on. */
+    private fun soundFirst() {
+        soundSender?.let { rankSender(it, sound = true) }
+        pictureSender?.let { rankSender(it, sound = false) }
+    }
+
+    /** Asks for the sound to carry a second copy of each packet, where the other end can too. */
+    private fun doubleTheSound(pc: PeerConnection) {
+        runCatching {
+            pc.transceivers.filter { it.mediaType == org.webrtc.MediaStreamTrack.MediaType.MEDIA_TYPE_AUDIO }
+                .forEach { preferRedundantSound(factory, it) }
+        }
     }
 
     /** Answers the host's [offer], and returns the answer to send back. */
     private suspend fun answerTo(pc: PeerConnection, offer: String): String {
         pc.setRemoteAwait(SessionDescription(SessionDescription.Type.OFFER, offer))
+        doubleTheSound(pc)
         pc.setLocalAwait(pc.createAnswerAwait())
+        soundFirst()
         withTimeoutOrNull(GATHER_MS) { gathered.await() }
         return pc.localDescription.description
     }
@@ -565,6 +584,7 @@ class DirectCallActivity : AppCompatActivity() {
     /** Hosting: makes the offer, then hands it out over Wi-Fi (QR code) and through the server (typed code). */
     private suspend fun host(pc: PeerConnection) {
         say("Getting ready…")
+        doubleTheSound(pc)
         pc.setLocalAwait(pc.createOfferAwait())
         withTimeoutOrNull(GATHER_MS) { gathered.await() }
         val offer = pc.localDescription.description
