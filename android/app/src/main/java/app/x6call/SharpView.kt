@@ -65,6 +65,19 @@ class SharpView(private val publisher: WhipPublisher, private val log: (String) 
     private var look: Look? = null // null while nobody is watching
 
     @Volatile
+    private var aimedAt = 0L
+
+    /**
+     * This phone has turned the view itself (by hand, or following movement): the sharp picture
+     * goes there at once, without waiting for the direction to come back from the server, whose
+     * older word on it is passed over for a moment.
+     */
+    fun aim(yaw: Double, pitch: Double) {
+        aimedAt = android.os.SystemClock.elapsedRealtime()
+        look = look?.let { Look(yaw, pitch, it.tanH, it.tanV) }
+    }
+
+    @Volatile
     private var closed = false
 
     @Volatile
@@ -111,7 +124,11 @@ class SharpView(private val publisher: WhipPublisher, private val log: (String) 
             }
             version = state.optLong("version", version)
             look = if (state.optInt("viewers") > 0) {
-                Look(state.optDouble("yaw", 0.0), state.optDouble("pitch", 0.0), state.optDouble("tanH", 1.0), state.optDouble("tanV", 1.0))
+                val mine = look?.takeIf { android.os.SystemClock.elapsedRealtime() - aimedAt < AIM_HOLDS_MS }
+                Look(
+                    mine?.yaw ?: state.optDouble("yaw", 0.0), mine?.pitch ?: state.optDouble("pitch", 0.0),
+                    state.optDouble("tanH", 1.0), state.optDouble("tanV", 1.0),
+                )
             } else {
                 null
             }
@@ -361,6 +378,7 @@ class SharpView(private val publisher: WhipPublisher, private val log: (String) 
     }
 
     private companion object {
+        const val AIM_HOLDS_MS = 1500L // after this phone turned the view, the server's direction waits this long
         // 16:9 one way or the other, or square. Heights divide by STRIP_DIVISOR.
         const val LONG_SIDE = 1280
         const val SHORT_SIDE = 720

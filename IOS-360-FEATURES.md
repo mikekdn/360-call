@@ -42,12 +42,18 @@ Two different things, both from `GET /chat/<room>?who=1` (see `handleWho` in the
   The server writes "<name> left the room" in the chat from these, so sending `out` matters.
 - **On the room's chat screen**, ask every 4 seconds with `&at=<your id>&as=<your name>`. The
   answer's `around` is a name for each other device that has the room open, in the chat or in the
-  call. Show it over the messages: "Only you are here", or "Here now: Ben, Anna +1". Send
-  `&out=<your id>` when the screen closes.
+  call. Send `&out=<your id>` when the screen closes.
+- **How it is shown:** as a count on the room's name button at the top of the chat screen: a
+  small person and a number, everyone with the room open, this device included (so 1 means
+  "only you"). Green when others are there, grey when alone. Nothing while the server has not
+  answered. The names go in the card the button opens: "Here now: you, Ben, Anna", or "Only you
+  are here.", above who is in the call. (An earlier version showed a line over the messages;
+  that is gone.)
 - A device with no name comes back as "Someone".
-- Reference: `followWho`, `watchForCall`, `showWhoHere` in `viewer/index.html`.
+- Reference: `followWho`, `watchForCall`, `showWhoHere`, `peopleCount`, `showRoomName` in
+  `viewer/index.html`; `showWhoHere` in `MainActivity.kt`.
 
-The call screen itself does not show this line: the tiles already show who is there.
+The call screen itself does not show the count: the tiles already show who is there.
 
 ## 3. Back to the chat with the call as a small picture
 
@@ -128,6 +134,14 @@ Not about the 360 picture, but new since the brief and the same on Android and t
 - **The list of rooms:** a signed-in account lists only the rooms the account may open. A room
   held by its own password that the server now refuses (401: deleted, or its password changed)
   leaves the list; a server that cannot be reached removes nothing.
+- **Accounts waiting to be approved:** for the owner or an admin, `GET /chat/-?home=1` (with
+  the account key) answers `{home: true, waiting: <n>}`, the number of accounts waiting. While it
+  is above 0, show a red dot on the settings button and the number on the way into the admin part
+  ("Admin (2)"). Anyone else gets `{home: false}` and no number. The app asks when the list of
+  rooms opens; the page asks about once a minute. See `showWaitingAccounts` in `MainActivity.kt`,
+  `showWaiting` in `viewer/index.html`.
+- **The name button on the web page** (name card, sign-in, Admin settings) now shows on the list
+  of rooms at phone size too.
 - **Chat's text field:** attach, camera and microphone sit behind an expand arrow, to give the
   message more room.
 - **Notices in the chat:** the server writes "<name> left the room" and "is back in the room"

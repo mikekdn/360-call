@@ -89,7 +89,7 @@ plain name.
 | `GET /chat/<room>?peek=<last message id read>&by=<my mark>` | `{title, last, unread}` for a list of rooms. Also how the app learns a room was renamed. |
 | `GET /chat/<room>?link=1` | `{key}` to build a share link: `https://SERVER/call/#k=<key>`. |
 | `POST /chat/<room>?whoami=1` `{key}` | `{by}`: this device's mark. |
-| `GET /chat/-?home=1` with `X-Call-Key: <account key>` | `{home: true}` for the owner or an admin account (it used to go by Mike's home network, hence the name). Creating and managing rooms is offered only to them; an iPhone app can leave that out at first. |
+| `GET /chat/-?home=1` with `X-Call-Key: <account key>` | `{home: true, waiting}` for the owner or an admin account (it used to go by Mike's home network, hence the name); `waiting` is how many accounts are waiting to be approved. Creating and managing rooms is offered only to them; an iPhone app can leave that out at first. |
 
 ### Accounts
 
