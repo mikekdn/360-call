@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The backdrop behind the call screen while there is no picture to show: the same blue and
+     purple glow as the web page's "Waiting for participants" screen (viewer/index.html). -->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item>
+        <shape><solid android:color="#10142B" /></shape>
+    </item>
+    <item>
+        <shape>
+            <gradient
+                android:type="radial"
+                android:centerX="0.2"
+                android:centerY="0.1"
+                android:gradientRadius="75%p"
+                android:startColor="#FF3B4CCA"
+                android:endColor="#003B4CCA" />
+        </shape>
+    </item>
+    <item>
+        <shape>
+            <gradient
+                android:type="radial"
+                android:centerX="0.9"
+                android:centerY="0.9"
+                android:gradientRadius="75%p"
+                android:startColor="#FF7B2FF7"
+                android:endColor="#007B2FF7" />
+        </shape>
+    </item>
+</layer-list>

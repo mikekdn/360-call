@@ -1,0 +1,155 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<meta name="referrer" content="no-referrer">
+<title>360 Call: developer files</title>
+<style>
+  /* The same look as the call page: blue-violet background, see-through rounded cards, pills. */
+  *, *::before, *::after { box-sizing: border-box; }
+  html { min-height: 100%; }
+  body { margin: 0; min-height: 100vh; color: #fff; font: 16px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    background: radial-gradient(120% 90% at 20% 0%, #24348f 0%, #1a1c4a 45%, #0e1024 100%) fixed, #0e1024; }
+  main { max-width: 560px; margin: 0 auto; padding: 28px 16px 40px; }
+  h1 { font-size: 26px; margin: 0 0 6px; }
+  h2 { font-size: 18px; margin: 0 0 10px; }
+  .dim { color: rgba(255, 255, 255, .72); margin: 0 0 14px; }
+  .card { margin-top: 16px; padding: 18px; border-radius: 24px; border: 1px solid rgba(255, 255, 255, .14);
+    background: rgba(255, 255, 255, .08); }
+  .row { display: flex; align-items: center; gap: 10px; padding: 8px 0; }
+  .row + .row { border-top: 1px solid rgba(255, 255, 255, .1); }
+  .grow { flex: 1 1 auto; min-width: 0; }
+  .name { font-weight: 600; overflow-wrap: anywhere; }
+  .size { font-size: 13px; color: rgba(255, 255, 255, .6); }
+  button { flex: none; height: 40px; padding: 0 18px; border: 0; border-radius: 20px; color: #fff; font: inherit;
+    background: rgba(255, 255, 255, .16); cursor: pointer; }
+  button.main { background: #0a84ff; }
+  button:disabled { opacity: .5; cursor: default; }
+  input { width: 100%; height: 40px; padding: 0 14px; border: 0; border-radius: 20px; color: #fff; font: inherit;
+    background: rgba(255, 255, 255, .12); }
+  #note { color: #ffd27a; }
+  #note:empty { display: none; }
+</style>
+</head>
+<body>
+<main>
+  <h1>360 Call</h1>
+  <p class="dim" id="summary">Opening…</p>
+  <p id="note"></p>
+  <section class="card" id="files" hidden>
+    <h2>Files</h2>
+    <p class="dim">One zip file. Unpack it, then give your Claude the brief (IOS-APP-BRIEF.md) with the other two files beside it.</p>
+    <div class="row"><div class="grow"><div class="name" id="zipName"></div><div class="size" id="zipSize"></div></div>
+      <button type="button" class="main" id="all">Download</button></div>
+    <div id="list"></div>
+    <div class="row" id="sdkRow" hidden><div class="grow"><div class="name" id="sdkName"></div><div class="size" id="sdkSize"></div></div>
+      <button type="button" id="sdkGet">Download</button></div>
+  </section>
+  <section class="card" id="forClaude" hidden>
+    <h2>Or let Claude fetch them</h2>
+    <p class="dim">An assistant cannot use this page's link by itself. Copy these instructions and paste them to Claude Code on your Mac: they hold the commands that download and unpack the files.</p>
+    <div class="row"><span class="grow"></span><button type="button" id="copyCommands">Copy instructions for Claude</button></div>
+  </section>
+  <section class="card" id="test" hidden>
+    <h2>A room to test in</h2>
+    <p class="dim" id="testText"></p>
+    <div class="row"><input id="testLink" readonly aria-label="Link to the test room"><button type="button" id="copy">Copy</button></div>
+  </section>
+</main>
+<script>
+'use strict';
+// The key comes after the # of the link, which browsers do not send to any server; this page
+// sends it only in a header, to the server it came from.
+const key = new URLSearchParams(location.hash.slice(1)).get('k') || '';
+// (Reached as …/call/kit through the public address, where the chat address sits at the top.)
+const ask = (what) => fetch(`/chat/-?kit=${what}`, { headers: { 'X-Call-Key': key }, cache: 'no-store' });
+const el = (id) => document.getElementById(id);
+const make = (tag, properties, ...children) => { const made = Object.assign(document.createElement(tag), properties || {}); made.append(...children); return made; };
+const sizeText = (bytes) => (bytes >= 1048576 ? `${(bytes / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(bytes / 1024))} KB`);
+const WHAT = { brief: 'The brief: what the app is and how to build it', page: 'The web client, the working reference', server: 'The server, with every address the app talks to' };
+
+async function download(file, button) {
+  button.disabled = true;
+  try {
+    const answer = await ask(file.id);
+    if (!answer.ok) throw new Error('refused');
+    const address = URL.createObjectURL(await answer.blob());
+    const link = make('a', { href: address, download: file.name });
+    document.body.append(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(address), 10000);
+  } catch (error) {
+    el('note').textContent = 'That file could not be fetched. The link may have been switched off.';
+  }
+  button.disabled = false;
+}
+
+(async () => {
+  if (!key) { el('summary').textContent = 'This page needs the whole link you were sent, including the part after the #.'; return; }
+  let listed;
+  try {
+    const answer = await ask('list');
+    if (!answer.ok) { el('summary').textContent = 'This link does not work (any more). Ask for a new one.'; return; }
+    listed = await answer.json();
+  } catch (error) { el('summary').textContent = 'The server did not answer. Try again in a moment.'; return; }
+
+  el('summary').textContent = 'Files for building another app for this server. This link is private: please do not pass it on.';
+  // What is in the zip, for the record; the one button fetches all of it.
+  el('zipName').textContent = listed.zip;
+  el('zipSize').textContent = `${listed.files.length} files, ${sizeText(listed.files.reduce((sum, file) => sum + file.size, 0))} unpacked`;
+  el('list').replaceChildren(...listed.files.map((file) => make('div', { className: 'row' },
+    make('div', { className: 'grow' }, make('div', { textContent: file.name }),
+      make('div', { className: 'size', textContent: WHAT[file.id] || '' })))));
+  el('all').onclick = () => download({ id: 'zip', name: listed.zip }, el('all'));
+  // Insta360's iPhone SDK is large, so the browser fetches it as an ordinary download, with a
+  // ticket that works for ten minutes in place of the key (which stays out of addresses).
+  if (listed.sdk) {
+    el('sdkName').textContent = listed.sdk.name;
+    el('sdkSize').textContent = `Insta360's iPhone SDK, for sending from the 360 camera (a later step) · ${sizeText(listed.sdk.size)}`;
+    el('sdkGet').onclick = async () => {
+      try {
+        const answer = await ask('ticket');
+        if (!answer.ok) throw new Error('refused');
+        location.href = `/chat/-?kit=sdk&ticket=${(await answer.json()).ticket}`;
+      } catch (error) { el('note').textContent = 'That file could not be fetched. The link may have been switched off.'; }
+    };
+    el('sdkRow').hidden = false;
+  }
+  el('files').hidden = false;
+
+  // The same downloads as commands, for an assistant that works in a terminal. The key goes in a
+  // header, as everywhere else, not in the address.
+  const commands = [
+    'Build the iPhone version of the app "360 Call". First download and unpack its reference files with these commands, then read 360call-reference/IOS-APP-BRIEF.md and follow it. Keep the key in the first command private: do not put it in source code or commit it.',
+    '',
+    `curl -fsS -H "X-Call-Key: ${key}" -o "${listed.zip}" "${location.origin}/chat/-?kit=zip"`,
+    `unzip -o "${listed.zip}" -d 360call-reference`,
+    ...(listed.sdk ? [
+      '',
+      `# Insta360's iPhone SDK (${sizeText(listed.sdk.size)}): only needed for the last step in the brief, sending from the 360 camera.`,
+      `curl -fS -H "X-Call-Key: ${key}" -o "${listed.sdk.name}" "${location.origin}/chat/-?kit=sdk"`,
+    ] : []),
+  ].join('\n');
+  el('copyCommands').onclick = async () => {
+    try { await navigator.clipboard.writeText(commands); el('copyCommands').textContent = 'Copied'; setTimeout(() => { el('copyCommands').textContent = 'Copy instructions for Claude'; }, 1500); }
+    catch (error) { el('note').textContent = 'Could not copy here; download the files with the buttons above.'; }
+  };
+  el('forClaude').hidden = false;
+
+  if (listed.testLink) {
+    el('testText').textContent = `"${listed.testTitle}" is a room of its own: nobody's phone rings for it. This link opens it.`;
+    el('testLink').value = listed.testLink;
+    el('testLink').onfocus = () => el('testLink').select();
+    el('copy').onclick = async () => {
+      try { await navigator.clipboard.writeText(listed.testLink); el('copy').textContent = 'Copied'; setTimeout(() => { el('copy').textContent = 'Copy'; }, 1200); }
+      catch (error) { el('testLink').focus(); }
+    };
+    el('test').hidden = false;
+  }
+})();
+</script>
+</body>
+</html>

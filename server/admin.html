@@ -1,0 +1,522 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>360 Call: rooms</title>
+<style>
+  :root { color-scheme: dark; }
+  /* The look of the app and the call page: the blue-to-violet background, soft rounded cards,
+     pill-shaped buttons. Laid out for a phone first, since it is also the app's Admin tab. */
+  html { min-height: 100%; }
+  html, body { overflow-x: hidden; max-width: 100%; }
+  *, *::before, *::after { box-sizing: border-box; }
+  body { margin: 0; padding: 20px 14px 28px; font: 15px/1.45 system-ui, "Segoe UI", Roboto, sans-serif; color: #fff;
+    background: radial-gradient(120% 80% at 20% 10%, #3b4cca 0%, transparent 60%),
+      radial-gradient(120% 90% at 90% 90%, #7b2ff7 0%, transparent 60%), #10142b; background-attachment: fixed; }
+  /* Inside the app's settings card, which has its own background and heading. */
+  body.embedded { padding: 0; background: none; }
+  body.embedded h1, body.one h1, body.one #summary { display: none; }
+  body.one .card { margin-top: 0; }
+  body.embedded .card { background: none; border: 0; padding: 0; }
+  main { max-width: 620px; margin: 0 auto; }
+  h1 { font-size: 24px; margin: 0 6px 4px; }
+  h2 { font-size: 18px; margin: 0; }
+  p { margin: 0; }
+  .dim { color: rgba(255, 255, 255, .7); }
+  #summary { margin: 0 6px; font-size: 13px; }
+  .card { background: rgba(255, 255, 255, .1); border: 1px solid rgba(255, 255, 255, .12); border-radius: 24px;
+    padding: 16px; margin-top: 14px; }
+  /* A row: its small label on a line of its own, then the value and its buttons. */
+  .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 12px; }
+  .grow { flex: 1 1 150px; min-width: 0; overflow-wrap: anywhere; }
+  .label { flex: 0 0 100%; margin-bottom: -4px; padding-left: 6px; font-size: 12px; color: rgba(255, 255, 255, .7); }
+  input { font: inherit; color: #fff; background: rgba(255, 255, 255, .14); border: 0; border-radius: 999px;
+    padding: 9px 14px; min-width: 0; outline: none; }
+  input[readonly] { font-size: 13px; }
+  button { font: inherit; font-size: 14px; color: #fff; background: rgba(255, 255, 255, .18); border: 0; border-radius: 999px;
+    padding: 9px 16px; cursor: pointer; }
+  button:hover { background: rgba(255, 255, 255, .28); }
+  button.main { background: #0084ff; }
+  button.danger { background: rgba(240, 40, 73, .55); }
+  button.danger:hover { background: rgba(240, 40, 73, .75); }
+  .pill { display: inline-block; padding: 3px 10px; border-radius: 999px; background: rgba(255, 255, 255, .14); font-size: 12px; }
+  .pill.live { background: #31a24c; }
+  .pill.warn { background: rgba(245, 184, 61, .45); }
+  .head { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+  .head h2 { flex: 1 1 100%; margin-left: 6px; }
+  /* The tick and cross go under the field, at the right, so nothing runs off a narrow screen. */
+  .naming { flex: 1 1 100%; min-width: 0; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: flex-end; }
+  .naming input.title { flex: 0 0 100%; width: 100%; font-size: 18px; font-weight: 600; background: rgba(255, 255, 255, .1); }
+  .naming input.title:focus { background: rgba(255, 255, 255, .2); }
+  .mark { flex: none; width: 40px; height: 40px; padding: 0; display: inline-flex; align-items: center; justify-content: center; }
+  .icon { flex: none; width: 40px; height: 40px; padding: 0; display: inline-flex; align-items: center; justify-content: center; }
+  .marks { flex: 0 0 100%; display: flex; gap: 8px; justify-content: flex-end; }
+  .marks[hidden] { display: none; }
+  input.days { flex: none; width: 84px; text-align: center; }
+  .mark.yes, .mark.yes:hover { background: #31a24c; }
+  .mark.no, .mark.no:hover { background: #f02849; }
+  .mark[hidden] { display: none; }
+  .ends { margin-top: 16px; padding-top: 14px; border-top: 1px solid rgba(255, 255, 255, .14); }
+  .ends button { flex: 1 1 0; }
+  /* A question, in a card over the dimmed page. */
+  .veil { position: fixed; inset: 0; z-index: 9; display: flex; align-items: center; justify-content: center; padding: 16px;
+    background: rgba(8, 10, 28, .6); }
+  .asking { width: min(100%, 380px); padding: 20px 18px 16px; border-radius: 24px; border: 1px solid rgba(255, 255, 255, .16);
+    background: linear-gradient(160deg, #2a3690, #3a2378); box-shadow: 0 16px 48px rgba(0, 0, 0, .5); }
+  .asking h2 { margin-bottom: 8px; }
+  .asking p { white-space: pre-line; font-size: 14px; }
+  .asking input { width: 100%; margin-top: 14px; }
+  .asking .answers { display: flex; gap: 8px; justify-content: flex-end; margin-top: 16px; }
+  #note { margin: 10px 6px 0; color: #ffd27a; }
+  #note:empty { display: none; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Rooms</h1>
+  <p class="dim" id="summary">Loading…</p>
+  <!-- Rooms are created from the app or the call page (the plus on the list of rooms). -->
+  <p id="note"></p>
+
+  <div id="blocked"></div>
+  <div id="rooms"></div>
+  <div id="kit"></div>
+</main>
+<script>
+'use strict';
+
+const roomsEl = document.getElementById('rooms');
+const note = document.getElementById('note');
+const shownPasswords = new Set(); // rooms whose password is on show
+const asked = new URLSearchParams(location.search);
+const onlyRoom = asked.get('room') || '';
+let lastDrawn = '';
+let editing = false; // true while a room's name has been changed in its field but not yet confirmed
+
+function say(message) {
+  note.textContent = message || '';
+}
+
+async function send(action, body) {
+  try {
+    const response = await fetch(`/admin/${action}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+    const answer = await response.json().catch(() => ({}));
+    say(response.ok ? '' : answer.error || 'That did not work.');
+    await refresh(true);
+    return response.ok;
+  } catch (error) {
+    say('The page server did not answer.');
+    return false;
+  }
+}
+
+function element(tag, properties, ...children) {
+  const made = Object.assign(document.createElement(tag), properties || {});
+  made.append(...children);
+  return made;
+}
+
+async function copy(text, button) {
+  try {
+    try {
+      await navigator.clipboard.writeText(text);
+    } catch (refused) {
+      // Browsers only offer that over https; this page is plain http on the home network, so
+      // the older way is used: select the text in a field off the screen and copy the selection.
+      const holder = element('textarea', { value: text, readOnly: true });
+      holder.style.cssText = 'position:fixed;left:-999px;top:0;opacity:0';
+      document.body.append(holder);
+      holder.select();
+      const done = document.execCommand('copy');
+      holder.remove();
+      if (!done) throw refused;
+    }
+    // A moment's tick in the button's place says it was copied.
+    const before = button.innerHTML;
+    button.innerHTML = button.classList.contains('icon') ? pen(TICK) : 'Copied';
+    setTimeout(() => { button.innerHTML = before; }, 1200);
+  } catch (error) {
+    say('Could not copy; select the text and copy it by hand.');
+  }
+}
+
+/**
+ * A question in a card of the page's own, in place of the browser's plain boxes. With `input`
+ * (its starting value) it has a field and gives what was typed; without, it gives true. Either
+ * way it gives null when cancelled (the Cancel button, a click outside, or Escape).
+ */
+function ask({ title, text, input, yes = 'OK', danger = false, number = false }) {
+  return new Promise((resolve) => {
+    const field = input === undefined ? null : element('input', { value: input, autocomplete: 'off', spellcheck: false });
+    if (field && number) { field.inputMode = 'numeric'; field.maxLength = 4; }
+    const cancel = element('button', { type: 'button', textContent: 'Cancel' });
+    const ok = element('button', { type: 'button', className: danger ? 'danger' : 'main', textContent: yes });
+    const box = element('div', { className: 'asking' },
+      element('h2', { textContent: title }), element('p', { className: 'dim', textContent: text }),
+      ...(field ? [field] : []), element('div', { className: 'answers' }, cancel, ok));
+    const veil = element('div', { className: 'veil' }, box);
+    const done = (answer) => { veil.remove(); document.removeEventListener('keydown', keys); resolve(answer); };
+    const keys = (event) => { if (event.key === 'Escape') done(null); else if (event.key === 'Enter') done(field ? field.value.trim() : true); };
+    cancel.onclick = () => done(null);
+    ok.onclick = () => done(field ? field.value.trim() : true);
+    veil.onclick = (event) => { if (event.target === veil) done(null); };
+    document.addEventListener('keydown', keys);
+    document.body.append(veil);
+    if (field) { field.focus(); field.select(); } else ok.focus();
+  });
+}
+
+// The tick and the cross are drawn the same way, as quick strokes of a pen.
+const pen = (strokes) => `<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="#fff" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round">${strokes}</svg>`;
+const TICK = '<path d="M4.5 13.5c1.8 1.2 3.2 2.8 4.5 5 2.6-5.6 6-9.8 10.5-13"/>';
+const CROSS = '<path d="M6 5.5c3.4 3.6 7.4 8 12.5 13"/><path d="M18.5 5c-3.2 4.6-7.4 9.2-13 14"/>';
+// Small line drawings for the buttons that need no words: an eye (open, and struck through) and
+// two sheets of paper.
+const icon = (strokes) => `<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${strokes}</svg>`;
+const EYE = '<path d="M2.5 12c2.4-4.2 5.6-6.3 9.5-6.3s7.100 2.100 9.500 6.300c-2.400 4.200-5.600 6.300-9.500 6.300S4.900 16.200 2.500 12z"/><circle cx="12" cy="12" r="2.800"/>';
+const EYE_OFF = `${EYE}<path d="M4.500 4.500l15 15"/>`;
+const COPY = '<rect x="9" y="9" width="11" height="11" rx="2.500"/><path d="M15 9V6.500A2.500 2.500 0 0 0 12.500 4h-6A2.500 2.500 0 0 0 4 6.500v6A2.500 2.500 0 0 0 6.500 15H9"/>';
+// (An arrow going round, for "a new one".)
+const REFRESH = '<path d="M19.500 12a7.500 7.500 0 1 1-2.400-5.500"/><path d="M19.800 3.800v4.400h-4.400"/>';
+// (A bin, for clearing the chat.)
+const BIN = '<path d="M4.500 7h15"/><path d="M9.500 7V5.200A1.200 1.200 0 0 1 10.700 4h2.600a1.200 1.200 0 0 1 1.200 1.200V7"/><path d="M6.500 7l.800 11.200A2 2 0 0 0 9.300 20h5.400a2 2 0 0 0 2-1.800L17.500 7"/><path d="M10.300 11v5.500M13.700 11v5.500"/>';
+
+function roomCard(room) {
+  const card = element('section', { className: 'card' });
+  const shown = room.title || room.name; // what people call the room
+  const inUse = Boolean(room.camera) || room.people.length > 0;
+
+  const head = element('div', { className: 'head' });
+  if (room.added) {
+    // The name is a field: typing in it brings up a green tick to rename the room and a red
+    // cross to put the old name back.
+    // (This is the room's display name, which may have spaces. Changing it disconnects nobody:
+    // links and phones reach the room by its plain name, which stays as it is.)
+    const shownName = room.title || room.name;
+    const name = element('input', { className: 'title', value: shownName, maxLength: 60, autocomplete: 'off', spellcheck: false });
+    name.setAttribute('aria-label', 'Room name');
+    const yes = element('button', { type: 'button', className: 'mark yes', title: 'Rename the room', hidden: true, innerHTML: pen(TICK) });
+    const no = element('button', { type: 'button', className: 'mark no', title: 'Keep the old name', hidden: true, innerHTML: pen(CROSS) });
+    const changed = () => name.value.trim() !== shownName;
+    name.oninput = () => { editing = changed(); yes.hidden = no.hidden = !editing; };
+    const cancel = () => { name.value = shownName; editing = false; yes.hidden = no.hidden = true; name.blur(); };
+    const rename = async () => {
+      const newName = name.value.trim();
+      if (!newName || !changed()) return cancel();
+      editing = false;
+      await send('rename-room', { room: room.name, newName });
+    };
+    yes.onclick = rename;
+    no.onclick = cancel;
+    name.onkeydown = (event) => { if (event.key === 'Enter') rename(); else if (event.key === 'Escape') cancel(); };
+    head.append(element('div', { className: 'naming' }, name, yes, no));
+    if (shownName !== room.name) head.append(element('span', { className: 'pill', textContent: `id ${room.name}` }));
+  } else {
+    head.append(element('h2', { textContent: room.name }));
+  }
+  if (room.camera) head.append(element('span', { className: 'pill live', textContent: `360 camera live, ${room.viewers} watching` }));
+  head.append(element('span', { className: inUse ? 'pill live' : 'pill', textContent: `${room.people.length} talking or sharing` }));
+  if (!room.added) head.append(element('span', { className: 'pill warn', textContent: 'home network only' }));
+  card.append(head);
+
+  if (room.added) {
+    // Password
+    // A field, like the name: typing in it brings up the tick (change the password; emptied, one
+    // is made up) and the cross (put the old one back). The eye shows or hides it; the two
+    // sheets copy it.
+    const visible = shownPasswords.has(room.name);
+    const password = element('input', { className: 'grow', type: visible ? 'text' : 'password', value: room.password,
+      maxLength: 100, autocomplete: 'off', spellcheck: false });
+    password.setAttribute('aria-label', 'Password');
+    password.setAttribute('autocapitalize', 'none');
+    const show = element('button', { type: 'button', className: 'icon', title: visible ? 'Hide the password' : 'Show the password',
+      innerHTML: icon(visible ? EYE_OFF : EYE) });
+    show.onclick = () => { visible ? shownPasswords.delete(room.name) : shownPasswords.add(room.name); editing = false; refresh(true); };
+    const copyPassword = element('button', { type: 'button', className: 'icon', title: 'Copy the password', innerHTML: icon(COPY) });
+    copyPassword.onclick = () => copy(room.password, copyPassword);
+    const yes = element('button', { type: 'button', className: 'mark yes', title: 'Change the password', hidden: true, innerHTML: pen(TICK) });
+    const no = element('button', { type: 'button', className: 'mark no', title: 'Keep the old password', hidden: true, innerHTML: pen(CROSS) });
+    // The tick and cross are only there while the field differs from the room's password.
+    const marks = element('div', { className: 'marks', hidden: true }, yes, no);
+    const changed = () => password.value !== room.password;
+    const showMarks = () => { editing = changed(); yes.hidden = no.hidden = marks.hidden = !editing; };
+    password.oninput = showMarks;
+    password.onchange = showMarks;
+    const cancel = () => { password.value = room.password; showMarks(); password.blur(); };
+    const change = () => {
+      const next = password.value.trim();
+      if (!changed()) return cancel();
+      editing = false;
+      send('password', next ? { room: room.name, password: next } : { room: room.name, generate: true });
+    };
+    yes.onclick = change;
+    no.onclick = cancel;
+    password.onkeydown = (event) => { if (event.key === 'Enter') change(); else if (event.key === 'Escape') cancel(); };
+    card.append(element('div', { className: 'row' },
+      element('span', { className: 'label', textContent: 'Password' }), password, show, copyPassword, marks));
+
+    // Shared link
+    if (room.link) {
+      const link = element('input', { className: 'grow', readOnly: true, value: room.link });
+      link.onfocus = () => link.select();
+      const copyLink = element('button', { type: 'button', className: 'icon main', title: 'Copy the link', innerHTML: icon(COPY) });
+      copyLink.onclick = () => copy(room.link, copyLink);
+      const renew = element('button', { type: 'button', className: 'icon', title: 'Make a new link (the old one stops working)', innerHTML: icon(REFRESH) });
+      renew.onclick = async () => {
+        if (await ask({ title: 'Make a new link?', text: `Links to "${shown}" handed out before will stop working.`, yes: 'New link' })) send('new-link', { room: room.name });
+      };
+      card.append(element('div', { className: 'row' },
+        element('span', { className: 'label', textContent: 'Shared link' }), link, copyLink, renew));
+    } else {
+      card.append(element('p', { className: 'row dim', textContent: 'No shared link: the https program is not set up.' }));
+    }
+  } else {
+    card.append(element('p', { className: 'row dim',
+      textContent: 'In use from the home network. It has not been added, so nobody outside can join it.' }));
+  }
+
+  // Who is connected
+  const connections = [];
+  if (room.camera) connections.push(['360 camera', room.camera.id]);
+  room.people.forEach((person) => connections.push([`Place ${person.path.replace(/^.*-p/, '')}`, person.id]));
+  for (const [what, id] of connections) {
+    const kick = element('button', { type: 'button', textContent: 'Disconnect' });
+    kick.onclick = () => send('kick', { id });
+    card.append(element('div', { className: 'row' },
+      element('span', { className: 'label', textContent: 'Connected' }), element('span', { className: 'grow', textContent: what }), kick));
+  }
+
+  // Chat
+  const chatText = room.chatMessages
+    ? `${room.chatMessages} message${room.chatMessages === 1 ? '' : 's'}` + (room.chatNames.length ? ` from ${room.chatNames.join(', ')}` : '')
+    : 'No messages';
+  const chatRow = element('div', { className: 'row' },
+    element('span', { className: 'label', textContent: 'Chat' }), element('span', { className: 'grow', textContent: chatText }));
+  if (room.chatMessages) {
+    const clear = element('button', { type: 'button', className: 'icon', title: 'Clear the chat', innerHTML: icon(BIN) });
+    clear.setAttribute('aria-label', 'Clear the chat');
+    clear.onclick = async () => {
+      if (await ask({ title: 'Clear the chat?', yes: 'Clear chat', danger: true,
+        text: `All ${room.chatMessages} message${room.chatMessages === 1 ? '' : 's'} of "${shown}" and their files are deleted for everyone. This cannot be undone.` })) {
+        send('clear-chat', { room: room.name });
+      }
+    };
+    chatRow.append(clear);
+  }
+  card.append(chatRow);
+
+  // What the attachments take on disk
+  if (room.files) {
+    const size = room.fileBytes >= 1048576 ? `${(room.fileBytes / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(room.fileBytes / 1024))} KB`;
+    card.append(element('div', { className: 'row' },
+      element('span', { className: 'label', textContent: 'Storage' }),
+      element('span', { className: 'grow', textContent: `${room.files} file${room.files === 1 ? '' : 's'}, ${size}` })));
+  }
+
+  if (room.added) {
+    // How long messages are kept
+    // A number field, like the name and the password: changing it brings up the tick and cross.
+    const kept = String(room.keepDays || 0);
+    const days = element('input', { className: 'days', value: kept, maxLength: 4, autocomplete: 'off' });
+    days.inputMode = 'numeric';
+    days.setAttribute('aria-label', 'Days to keep messages; 0 for as long as there is room');
+    const meaning = element('span', { className: 'grow dim' });
+    const explain = () => {
+      const typed = days.value.trim();
+      meaning.textContent = Number(typed) === 1 ? 'day' : 'days';
+    };
+    const yes = element('button', { type: 'button', className: 'mark yes', title: 'Keep messages this long', innerHTML: pen(TICK) });
+    const no = element('button', { type: 'button', className: 'mark no', title: 'Leave it as it was', innerHTML: pen(CROSS) });
+    const marks = element('div', { className: 'marks', hidden: true }, yes, no);
+    const showMarks = () => { editing = days.value.trim() !== kept; marks.hidden = !editing; explain(); };
+    days.oninput = () => { days.value = days.value.replace(/\D/g, ''); showMarks(); };
+    const cancel = () => { days.value = kept; showMarks(); days.blur(); };
+    const save = async () => {
+      const typed = days.value.trim();
+      if (typed === kept) return cancel();
+      if (!/^\d+$/.test(typed)) return say('Type a number of days, or 0.');
+      // A shorter time deletes messages at once, so that is asked about first (0 is the longest:
+      // as long as there is room).
+      const next = Number(typed);
+      const before = Number(kept);
+      if (next > 0 && (before === 0 || next < before) && !await ask({ title: `Keep messages for ${next} day${next === 1 ? '' : 's'}?`, yes: 'Shorten', danger: true,
+        text: `Messages of "${shown}" older than that, and their files, are deleted for everyone now. This cannot be undone.` })) return;
+      editing = false;
+      send('keep', { room: room.name, days: Number(typed) });
+    };
+    yes.onclick = save;
+    no.onclick = cancel;
+    days.onkeydown = (event) => { if (event.key === 'Enter') save(); else if (event.key === 'Escape') cancel(); };
+    explain();
+    card.append(element('div', { className: 'row' },
+      element('span', { className: 'label', textContent: 'Keep messages' }), days, meaning, marks));
+
+    // People: each phone or browser that has written, with a way to stop it writing
+    const removed = new Set(room.removed.map((entry) => entry.by));
+    for (const device of [...(room.devices || []).filter((d) => !removed.has(d.by)), ...room.removed]) {
+      const out = removed.has(device.by);
+      // A red cross removes someone; someone already removed has a button that lets them back in.
+      const button = out ? element('button', { type: 'button', textContent: 'Let back in' })
+        : element('button', { type: 'button', className: 'mark no', title: `Remove ${device.name || 'this person'}`, innerHTML: pen(CROSS) });
+      if (!out) button.setAttribute('aria-label', `Remove ${device.name || 'this person'}`);
+      button.onclick = async () => {
+        if (out || await ask({ title: `Remove ${device.name || 'this person'}?`, yes: 'Remove', danger: true,
+          text: `That phone or browser can no longer write in "${shown}". It can still read while it knows the password, so change the password too if it should not.` })) {
+          send('remove-person', { room: room.name, by: device.by, name: device.name, back: out });
+        }
+      };
+      card.append(element('div', { className: 'row' },
+        element('span', { className: 'label', textContent: out ? 'Removed' : 'Person' }),
+        element('span', { className: 'grow', textContent: device.name || 'Someone' }), button));
+    }
+  }
+
+  if (room.added) {
+    const remove = element('button', { type: 'button', className: 'danger', textContent: 'Delete room' });
+    remove.onclick = async () => {
+      if (await ask({ title: `Delete "${shown}"?`, yes: 'Delete room', danger: true,
+        text: 'Everyone in it is disconnected, its chat is cleared, and its password and link stop working.' })) {
+        send('delete-room', { room: room.name });
+      }
+    };
+    card.append(element('div', { className: 'row ends' }, remove));
+  }
+  return card;
+}
+
+/** A row that only shows something to copy (dotted out, with an eye, if it is a secret). */
+function copyRow({ label, value, secret, shownKey }) {
+  const visible = !secret || shownPasswords.has(shownKey);
+  const field = element('input', { className: 'grow', readOnly: true, type: visible ? 'text' : 'password', value });
+  field.onfocus = () => field.select();
+  const row = element('div', { className: 'row' }, element('span', { className: 'label', textContent: label }), field);
+  if (secret) {
+    const show = element('button', { type: 'button', className: 'icon', title: visible ? 'Hide it' : 'Show it', innerHTML: icon(visible ? EYE_OFF : EYE) });
+    show.onclick = () => { visible ? shownPasswords.delete(shownKey) : shownPasswords.add(shownKey); refresh(true); };
+    row.append(show);
+  }
+  const copyIt = element('button', { type: 'button', className: 'icon', title: `Copy the ${label.toLowerCase()}`, innerHTML: icon(COPY) });
+  copyIt.onclick = () => copy(value, copyIt);
+  row.append(copyIt);
+  return row;
+}
+
+/** Addresses shut out for too many wrong room passwords, each with a button to let it in again. Nothing when there are none. */
+function blockedCard(state) {
+  const blocked = state.blocked || [];
+  if (!blocked.length) return [];
+  const card = element('section', { className: 'card' });
+  card.append(element('h2', { textContent: 'Blocked for wrong passwords' }),
+    element('p', { className: 'dim', textContent: 'These addresses sent too many wrong room passwords and have to wait. Everyone at such an address waits with it.' }));
+  for (const one of blocked) {
+    const row = element('div', { className: 'row' });
+    const unblock = element('button', { type: 'button', textContent: 'Unblock' });
+    unblock.onclick = () => send('unblock', { address: one.address });
+    row.append(element('span', { textContent: `${one.address}  ·  ${one.minutes === 1 ? '1 minute' : `${one.minutes} minutes`} left${one.times > 1 ? `  ·  blocked ${one.times} times` : ''}` }), unblock);
+    card.append(row);
+  }
+  return [card];
+}
+
+/** Everything to hand to someone building another app for this server (the iPhone app, say). */
+function kitCard(state) {
+  const kit = state.kit || {};
+  const card = element('section', { className: 'card' });
+  card.append(element('h2', { textContent: 'For a developer' }),
+    element('p', { className: 'dim', textContent: 'What to give someone who is building another app for this server, such as the iPhone app.' }));
+
+  if (state.publicName) card.append(copyRow({ label: 'Server address', value: `https://${state.publicName}` }));
+
+  // A room of its own to test in, so that nobody's phone rings for it.
+  const test = state.rooms.find((room) => room.name === kit.testRoom);
+  if (test) {
+    if (test.link) card.append(copyRow({ label: `Test room link ("${test.title || test.name}")`, value: test.link }));
+    card.append(copyRow({ label: 'Test room password', value: test.password || '', secret: true, shownKey: 'kit test password' }));
+  } else {
+    const make = element('button', { type: 'button', textContent: 'Make a test room' });
+    make.onclick = () => send('test-room', {});
+    card.append(element('div', { className: 'row' },
+      element('span', { className: 'label', textContent: 'Test room' }),
+      element('span', { className: 'grow dim', textContent: 'A room of its own, so nobody\u2019s phone rings.' }), make));
+  }
+
+  // One private link that opens a page with the files below (and the test room's link), to send
+  // to the developer. A new link switches the old one off; the cross switches it off altogether.
+  if (kit.link) {
+    const row = copyRow({ label: 'Link to send (opens the files below)', value: kit.link });
+    const renew = element('button', { type: 'button', className: 'icon', title: 'Make a new link (the old one stops working)', innerHTML: icon(REFRESH) });
+    renew.onclick = async () => {
+      if (await ask({ title: 'Make a new link?', text: 'The link sent before will stop working.', yes: 'New link' })) send('kit-link', {});
+    };
+    const off = element('button', { type: 'button', className: 'mark no', title: 'Switch the link off', innerHTML: pen(CROSS) });
+    off.setAttribute('aria-label', 'Switch the link off');
+    off.onclick = async () => {
+      if (await ask({ title: 'Switch the link off?', text: 'Whoever has it can no longer download the files.', yes: 'Switch off', danger: true })) send('kit-link', { off: true });
+    };
+    row.append(renew, off);
+    card.append(row);
+  } else if (state.publicName) {
+    const makeLink = element('button', { type: 'button', textContent: 'Make a link' });
+    makeLink.onclick = () => send('kit-link', {});
+    card.append(element('div', { className: 'row' },
+      element('span', { className: 'label', textContent: 'Link to send' }),
+      element('span', { className: 'grow dim', textContent: 'A private page with the files below.' }), makeLink));
+  }
+
+  const names = { brief: 'The brief', page: 'The call page', server: 'The server' };
+  const files = element('div', { className: 'row' }, element('span', { className: 'label', textContent: 'Files to send' }));
+  for (const name of kit.files || []) {
+    const get = element('button', { type: 'button', textContent: names[name] || name, title: `Download ${names[name] || name}` });
+    get.onclick = () => { location.href = `/admin/kit/${name}`; };
+    files.append(get);
+  }
+  card.append(files);
+  // (Too large to fetch here; it is on this PC already. The link above offers it as a download.)
+  if (kit.sdk) card.append(element('p', { className: 'dim', textContent: `The link also offers Insta360's iPhone SDK (${kit.sdk}).` }));
+  return card;
+}
+
+async function refresh(force) {
+  let state;
+  try {
+    state = await (await fetch('/admin/state')).json();
+  } catch (error) {
+    document.getElementById('summary').textContent = 'The page server did not answer.';
+    return;
+  }
+  if (editing && !force) return; // a name is being typed: it is not redrawn from under the fingers
+  // Redraw only when something changed, so a button is not swapped out from under the mouse.
+  const drawn = JSON.stringify(state) + [...shownPasswords].join();
+  if (!force && drawn === lastDrawn) return;
+  lastDrawn = drawn;
+
+  document.getElementById('summary').textContent =
+    (state.publicName ? `Friends join at https://${state.publicName}/call/ with a room and its password, or with a room's shared link.`
+      : 'No public address is set up; rooms work on the home network only.') +
+    (state.mediaServerUp ? '' : ' The media server is not answering, so who is connected is unknown.');
+  // Opened for one room (the app's and the call page's "Manage room"): only that room is shown.
+  if (onlyRoom) {
+    const found = state.rooms.filter((room) => room.name === onlyRoom);
+    roomsEl.replaceChildren(...found.map(roomCard));
+    if (!found.length) roomsEl.append(element('p', { className: 'card dim', textContent: `There is no room "${onlyRoom}" any more.` }));
+    return;
+  }
+  document.getElementById('kit').replaceChildren(kitCard(state));
+  document.getElementById('blocked').replaceChildren(...blockedCard(state));
+  roomsEl.replaceChildren(...state.rooms.map(roomCard));
+  if (!state.rooms.length) roomsEl.append(element('p', { className: 'card dim', textContent: 'No rooms yet. Create one with the plus on the list of rooms, in the app or on the call page.' }));
+}
+
+if (asked.has('card')) document.body.classList.add('embedded');
+if (onlyRoom) document.body.classList.add('one');
+
+refresh(true);
+setInterval(() => refresh(false), 3000);
+</script>
+</body>
+</html>

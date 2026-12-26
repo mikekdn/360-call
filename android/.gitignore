@@ -1,0 +1,17 @@
+*.iml
+.gradle
+/local.properties
+/local-sdk.settings.gradle.kts
+.idea
+.kotlin
+.cursor
+.claude
+CLAUDE.local.md
+openspec
+.adf
+.DS_Store
+/build
+/captures
+.externalNativeBuild
+.cxx
+local.properties

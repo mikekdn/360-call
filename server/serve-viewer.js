@@ -1,0 +1,1708 @@
+// Serves the viewer page (../viewer) on the local network, and relays the call's text chat.
+// Usage: node serve-viewer.js [port]      (default port 8080)
+'use strict';
+
+const http = require('http');
+const fs = require('fs');
+const path = require('path');
+
+const crypto = require('crypto');
+
+const ROOT = path.resolve(__dirname, '..', 'viewer');
+
+// ---------------------------------------------------------------------------------------------
+// Rooms. People who arrive through the public https address can only use a room that has been
+// added on the admin page (http://localhost:8080/admin), and must send that room's password or
+// its link key with every chat and call-setup request (header X-Call-Key). Without one they get
+// nothing but the page that asks for the room and password.
+//   password  - short enough to type; what the "Join a call" page and the phone app use
+//   link key  - long and random; what a shared link carries (…/call/?room=x6#k=<link key>).
+//               Making a new one switches off every link handed out before.
+// On the home network (requests that do not come through the https program) any room works and
+// nothing is asked for.
+//
+// They are kept in rooms.json beside this file. Keep that file private.
+// ---------------------------------------------------------------------------------------------
+const ROOMS_FILE = path.join(__dirname, 'rooms.json');
+const KEY_HEADER = 'x-call-key';
+const ROOM_NAME = /^[A-Za-z0-9_-]{1,60}$/;
+const PLACE = /^(.*)-p[1-9]$/; // a person's place in a room; must match PLACE_SUFFIX in the page
+const SHARP = /^(.*)-v[1-9]$/; // one viewer's sharp view of a room's 360 camera; see "Sharp views" below
+/** The room a stream belongs to: the room itself, a person's place in it, or a sharp view of it. */
+const roomOfStream = (name) => { const part = PLACE.exec(name) || SHARP.exec(name); return part ? part[1] : name; };
+
+// Four groups of four, from letters and digits that are hard to mix up when typed by hand.
+function makePassword() {
+  const letters = 'abcdefghjkmnpqrstuvwxyz23456789';
+  return Array.from({ length: 4 }, () =>
+    Array.from({ length: 4 }, () => letters[crypto.randomInt(letters.length)]).join('')).join('-');
+}
+const makeLinkKey = () => crypto.randomBytes(24).toString('base64url');
+
+function saveRooms() {
+  fs.writeFileSync(ROOMS_FILE, JSON.stringify(rooms, null, 2) + '\n');
+}
+
+function loadRooms() {
+  try {
+    const saved = JSON.parse(fs.readFileSync(ROOMS_FILE, 'utf8'));
+    if (saved && typeof saved === 'object') return saved;
+  } catch { /* none yet */ }
+  return null;
+}
+let rooms = loadRooms(); // name -> { password, linkKey }
+if (!rooms) {
+  // First run: one room to start with, the one the phone app uses unless told otherwise.
+  rooms = { x6: { password: makePassword(), linkKey: makeLinkKey() } };
+  saveRooms();
+}
+// Every listed room also has an id that never changes. What is kept for a room on disk (its chat)
+// is filed under the id, not the name, so that it stays with the room when the room is renamed.
+const makeRoomId = () => crypto.randomBytes(8).toString('hex');
+{
+  const without = Object.values(rooms).filter((room) => room && !room.id);
+  without.forEach((room) => { room.id = makeRoomId(); });
+  if (without.length) saveRooms();
+}
+
+// The https program (Caddy) marks what it passes on; nothing from outside reaches this server
+// any other way, because only Caddy's port is open on the router.
+const cameFromOutside = (req) => 'x-forwarded-for' in req.headers;
+
+// What a shared link carries after its #k=: the room's permanent id and its link key, in one. The
+// link names no room, so it goes on working when the room is renamed, and says nothing of the
+// room to whoever only sees the link. (whichRoom below turns it back into the room's name.)
+const shareKey = (room) => `${room.id}.${room.linkKey}`;
+
+/**
+ * True for a phone or PC on the home network, which may create and rename rooms: one that came
+ * straight to this server, or through the https program on this PC from a home-network address
+ * (a phone on the Wi-Fi using the public name). Caddy writes the address it saw itself; what a
+ * caller claims in that header is not passed on.
+ */
+function fromHome(req) {
+  const from = (req.socket.remoteAddress || '').replace(/^::ffff:/, '');
+  const homeAddress = /^(127\.\d+\.\d+\.\d+|10\.\d+\.\d+\.\d+|192\.168\.\d+\.\d+|172\.(1[6-9]|2\d|3[01])\.\d+\.\d+)$/;
+  if (!cameFromOutside(req)) return from === '::1' || homeAddress.test(from);
+  const passedOn = String(req.headers['x-forwarded-for']).split(',').map((part) => part.trim());
+  return (from === '::1' || /^127\./.test(from)) && passedOn.length === 1 && homeAddress.test(passedOn[0]);
+}
+
+const BAD_ROOM_NAME = 'Room names use letters, digits, - and _ only, and cannot end in -p1 to -p9 or -v1 to -v9.';
+const roomNameOk = (name) => ROOM_NAME.test(name) && !PLACE.test(name) && !SHARP.test(name);
+const roomExists = (name) => Object.prototype.hasOwnProperty.call(rooms, name);
+
+// A room has two names. Its plain name (letters, digits, - and _) is what links, the chat's
+// address and the media server use, and it never changes. Its display name ("title") is what
+// people see and type: it may have spaces, and renaming a room changes only this, so nobody is
+// disconnected and phones that already know the room go on reaching it. A room with no title is
+// shown by its plain name.
+const tidyTitle = (typed) => String(typed || '').replace(/[\u0000-\u001f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 60);
+const titleOf = (name) => (roomExists(name) && rooms[name].title) || name;
+const sameText = (a, b) => a.toLowerCase() === b.toLowerCase();
+/** The room called [typed], by display name or plain name, whatever the capitals; or undefined. */
+const roomCalled = (typed, except) => Object.keys(rooms)
+  .find((name) => name !== except && (sameText(name, typed) || sameText(titleOf(name), typed)));
+
+/** Gives a room a new display name. Returns what is wrong, or ''. */
+function setTitle(name, typed) {
+  if (!roomExists(name)) return 'There is no room with that name.';
+  const title = tidyTitle(typed);
+  if (!title) return 'Type a name for the room.';
+  if (roomCalled(title, name)) return 'There is already a room with that name.';
+  if (title === name) delete rooms[name].title; else rooms[name].title = title;
+  saveRooms();
+  return '';
+}
+
+/**
+ * Adds a room; [typed] is its password, or empty to have one made up; [title] its display name,
+ * if that differs from the plain name. Returns what is wrong, or ''.
+ */
+function createRoom(name, typed, title = '') {
+  if (!roomNameOk(name)) return BAD_ROOM_NAME;
+  if (roomExists(name) || roomCalled(name) || (title && roomCalled(title))) return 'There is already a room with that name.';
+  if (typed && typed.length < 8) return 'Use at least 8 characters for the password.';
+  rooms[name] = { id: makeRoomId(), password: typed || makePassword(), linkKey: makeLinkKey() };
+  if (title && title !== name) rooms[name].title = title;
+  saveRooms();
+  return '';
+}
+
+/** Reads a small JSON body; gives {} for anything else. */
+function readJson(req) {
+  return new Promise((resolve) => {
+    let body = '';
+    req.on('data', (chunk) => { body += chunk; if (body.length > 4096) req.destroy(); });
+    req.on('end', () => { try { resolve(JSON.parse(body) || {}); } catch { resolve({}); } });
+    req.on('error', () => resolve({}));
+  });
+}
+
+const digest = (text) => crypto.createHash('sha256').update(String(text)).digest();
+const same = (a, b) => crypto.timingSafeEqual(digest(a), digest(b));
+
+function mayUse(req, roomName) {
+  const room = Object.prototype.hasOwnProperty.call(rooms, roomName) ? rooms[roomName] : null;
+  const sent = String(req.headers[KEY_HEADER] || '');
+  // Compare against something even when there is no such room, so the two cases look alike.
+  const password = same(sent, room ? room.password : makePassword());
+  // A shared link carries "<room id>.<link key>" (see shareKey), older ones the link key alone.
+  const linkKey = same(sent, room ? room.linkKey : makeLinkKey()) || same(sent, room ? shareKey(room) : makeLinkKey());
+  return Boolean(room) && sent !== '' && (password || linkKey);
+}
+
+// What browsers need to be told before a page from elsewhere (the phone app's bundled copy)
+// may send the password header.
+const ASK_FIRST_HEADERS = {
+  'Access-Control-Allow-Origin': '*',
+  'Access-Control-Allow-Headers': 'Authorization, Content-Type, If-Match, X-Call-Key',
+  'Access-Control-Allow-Methods': 'OPTIONS, GET, POST, PATCH, DELETE',
+  'Access-Control-Max-Age': '600',
+};
+
+// Guessing a room's password is slowed down. Each address from outside may send a few different
+// wrong passwords; after that it is shut out for a while (longer each time it happens again), and
+// while shut out nothing it sends is even looked at, so a right guess tells it nothing either.
+// The same wrong password sent again and again (a phone with an old one saved) counts once.
+// Nothing here applies on the home network, where no password is asked.
+const WRONG_ALLOWED = 5; // different wrong passwords...
+const WRONG_WINDOW_MS = 10 * 60 * 1000; // ...within this long
+const SHUT_OUT_MS = [60, 5 * 60, 15 * 60, 60 * 60].map((seconds) => seconds * 1000);
+const guessers = new Map(); // address -> { wrong: Map(digest -> when), until, times, seen }
+/** The caller's address as Caddy saw it (the last one in the header; earlier ones can be made up). */
+const callerOf = (req) => String(req.headers['x-forwarded-for'] || '').split(',').pop().trim() || 'unknown';
+/** Seconds the caller still has to wait, or 0. */
+function shutOutFor(req) {
+  const guesser = guessers.get(callerOf(req));
+  return guesser && guesser.until > Date.now() ? Math.ceil((guesser.until - Date.now()) / 1000) : 0;
+}
+function noteWrong(req) {
+  const sent = String(req.headers[KEY_HEADER] || '');
+  if (sent === '') return; // asking without a password is not a guess
+  const now = Date.now();
+  const address = callerOf(req);
+  if (!guessers.has(address)) guessers.set(address, { wrong: new Map(), until: 0, times: 0, seen: now });
+  const guesser = guessers.get(address);
+  guesser.seen = now;
+  guesser.wrong.set(digest(sent).toString('hex'), now);
+  for (const [guess, when] of guesser.wrong) if (now - when > WRONG_WINDOW_MS) guesser.wrong.delete(guess);
+  if (guesser.wrong.size < WRONG_ALLOWED) return;
+  guesser.until = now + SHUT_OUT_MS[Math.min(guesser.times, SHUT_OUT_MS.length - 1)];
+  guesser.times += 1;
+  guesser.wrong.clear();
+  console.log(`Too many wrong passwords from ${address}: shut out for ${Math.round((guesser.until - now) / 60000)} min`);
+}
+// An address that has behaved for a day is forgotten.
+setInterval(() => {
+  const now = Date.now();
+  for (const [address, guesser] of guessers) if (now - guesser.seen > 24 * 60 * 60 * 1000 && guesser.until < now) guessers.delete(address);
+}, 60 * 60 * 1000).unref();
+
+/** True if the request was turned away: no such room, or neither its password nor its link key. */
+function refused(req, res, roomName) {
+  if (!cameFromOutside(req)) return false;
+  const wait = shutOutFor(req);
+  if (wait) {
+    res.writeHead(429, {
+      'Content-Type': 'application/json; charset=utf-8',
+      'Cache-Control': 'no-store',
+      'Access-Control-Allow-Origin': '*',
+      'Access-Control-Expose-Headers': 'Retry-After',
+      'Retry-After': String(wait),
+    }).end(JSON.stringify({ error: 'too many wrong passwords', wait }));
+    return true;
+  }
+  if (mayUse(req, roomName)) return false;
+  noteWrong(req);
+  res.writeHead(401, {
+    'Content-Type': 'application/json; charset=utf-8',
+    'Cache-Control': 'no-store',
+    'Access-Control-Allow-Origin': '*',
+  }).end(JSON.stringify({ error: 'password needed' }));
+  return true;
+}
+const PORT = Number(process.argv[2]) || 8080;
+const TYPES = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+  '.ico': 'image/x-icon',
+};
+
+// ---------------------------------------------------------------------------------------------
+// Text chat. The media server only carries sound and pictures, so chat messages are relayed here.
+//   GET  /chat/<room>            the latest messages
+//   GET  /chat/<room>?after=<id> messages newer than <id>; waits up to 25 s for one to arrive
+//   POST /chat/<room>            {"name": "...", "text": "...", "kind": "chat" | "info", "size": 1-3}
+// Messages live in memory only: restarting this server forgets them, and nothing is written to disk.
+// ---------------------------------------------------------------------------------------------
+const CHAT_KEEP = 5000;       // messages remembered per room (older ones, and their files, are dropped)
+const CHAT_FIRST_LOAD = 50;   // messages a newcomer gets
+const CHAT_WAIT_MS = 25000;
+const CHAT_MAX_BODY = 4096;
+const CHAT_ROOM = /^\/chat\/([^/]{1,200})$/;
+const CHAT_HEADERS = {
+  'Content-Type': 'application/json; charset=utf-8',
+  'Cache-Control': 'no-store',
+  // The page inside the phone app is loaded from a file, so it counts as another site.
+  'Access-Control-Allow-Origin': '*',
+  'Access-Control-Allow-Headers': 'Content-Type, X-Call-Key, X-Device-Key',
+  'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
+};
+const chatRooms = new Map(); // room -> { nextId, messages: [], waiting: Set<() => void> }
+
+// Each room's chat is also kept on disk, so that it is still there after this server or the PC
+// restarts: chats/by-id/<room id>.json for a listed room (so it survives a rename), and
+// chats/<name>.json for a room that is not on the list. Only the newest CHAT_KEEP messages are kept.
+const CHAT_DIR = path.join(__dirname, 'chats');
+const chatFileByName = (name) => (ROOM_NAME.test(name) ? path.join(CHAT_DIR, `${name}.json`) : null);
+const chatFile = (name) => {
+  const listed = Object.prototype.hasOwnProperty.call(rooms, name) ? rooms[name] : null;
+  return listed && listed.id ? path.join(CHAT_DIR, 'by-id', `${listed.id}.json`) : chatFileByName(name);
+};
+
+function chatRoom(name) {
+  if (!chatRooms.has(name)) {
+    let messages = [];
+    // (A room that was used before it was put on the list has its chat under its name.)
+    for (const file of [chatFile(name), chatFileByName(name)]) {
+      try {
+        const saved = file && JSON.parse(fs.readFileSync(file, 'utf8'));
+        if (!Array.isArray(saved)) continue;
+        messages = saved.filter((m) => m && typeof m.id === 'number').slice(-CHAT_KEEP);
+        break;
+      } catch { /* nothing saved there */ }
+    }
+    // Numbering starts from the clock, so that it keeps going up if this server is restarted
+    // while people still have the room open.
+    const last = messages.length ? messages[messages.length - 1].id : 0;
+    // rev counts changes to messages already sent (a reaction, a deletion); edits remembers the
+    // latest of them, so that someone following the chat can be told what changed. It starts
+    // from the clock for the same reason as the numbering.
+    chatRooms.set(name, { nextId: Math.max(Date.now(), last + 1), messages, waiting: new Set(), saving: null, rev: Date.now(), edits: [] });
+  }
+  return chatRooms.get(name);
+}
+
+/** Writes a room's chat to disk shortly after it changes; an emptied chat loses its file. */
+function saveChatSoon(name) {
+  const room = chatRooms.get(name);
+  const file = chatFile(name);
+  if (!room || !file || room.saving) return;
+  room.saving = setTimeout(() => {
+    room.saving = null;
+    try {
+      if (!room.messages.length) return fs.rmSync(file, { force: true });
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      fs.writeFileSync(file, JSON.stringify(room.messages));
+    } catch (error) {
+      console.error(`Could not save the chat of room "${name}": ${error.message}`);
+    }
+  }, 500);
+}
+
+// Files and pictures attached to chat messages. Each is kept on disk beside the room's chat
+// (chats/files/id-<room id>/ for a listed room, so they follow a rename) for as long as its
+// message is remembered, and is handed only to someone allowed into the room.
+const FILE_MAX = 100 * 1024 * 1024; // room for a 30-second phone video; the page and the app check the same limit
+const SHOWN_TYPES = /^(image\/(png|jpeg|gif|webp)|video\/(mp4|webm)|audio\/(webm|mp4|ogg|mpeg|aac))$/; // served as what they are; anything else only as a download
+const filesDir = (name) => {
+  const listed = Object.prototype.hasOwnProperty.call(rooms, name) ? rooms[name] : null;
+  if (listed && listed.id) return path.join(CHAT_DIR, 'files', `id-${listed.id}`);
+  return ROOM_NAME.test(name) ? path.join(CHAT_DIR, 'files', `name-${name}`) : null;
+};
+const dropFile = (roomName, message) => {
+  const dir = filesDir(roomName);
+  if (dir && message && message.file) fs.rm(path.join(dir, message.file.id), { force: true }, () => {});
+};
+/** Adds a message to a room's chat, forgetting the oldest (and its file) beyond CHAT_KEEP. */
+function addMessage(roomName, room, message) {
+  room.messages.push(message);
+  while (room.messages.length > CHAT_KEEP) dropFile(roomName, room.messages.shift());
+  saveChatSoon(roomName);
+  [...room.waiting].forEach((wake) => wake());
+}
+
+// Changes to a message already sent. Nobody signs in, so a person is their name, as everywhere
+// else in the chat: a reaction is kept per name, and a message can be deleted under the name
+// that wrote it.
+//   POST /chat/<room>?react=<message id>   {"name", "emoji"}  one reaction per person per
+//        message; the same one again takes it away. Only the likes can be given.
+//   POST /chat/<room>?delete=<message id>  {"name"}  the message stays in its place, emptied
+//        and marked deleted, and its file is removed from disk.
+// Followers hear of it through their usual request: GET ?after=<id>&rev=<last rev seen> also
+// answers with "edits", the changed messages whole, and the "rev" to ask with next time.
+// (The first six are what the page and the phone app offer; the last two were offered at first.)
+const REACTIONS = ['❤️', '😆', '😮', '😢', '😡', '👍', '👎', '💔'];
+const EDITS_KEEP = 300;
+
+function messageChanged(roomName, room, message) {
+  room.edits = room.edits.filter((edit) => edit.message !== message);
+  room.edits.push({ rev: ++room.rev, message });
+  if (room.edits.length > EDITS_KEEP) room.edits.shift();
+  saveChatSoon(roomName);
+  [...room.waiting].forEach((wake) => wake());
+}
+
+// A room can be set (on the admin page) to keep its messages only so many days. Older ones, and
+// their files, are dropped: looked at every hour, and when the setting changes.
+function pruneOldMessages() {
+  for (const [name, saved] of Object.entries(rooms)) {
+    const days = Number(saved.keepDays) || 0;
+    if (!days) continue;
+    const room = chatRoom(name);
+    const oldest = Date.now() - days * 24 * 3600 * 1000;
+    const keep = room.messages.filter((m) => !(m.time < oldest));
+    if (keep.length === room.messages.length) continue;
+    room.messages.filter((m) => m.time < oldest).forEach((m) => dropFile(name, m));
+    room.messages = keep;
+    saveChatSoon(name);
+  }
+}
+setInterval(pruneOldMessages, 3600 * 1000).unref();
+setTimeout(pruneOldMessages, 5000).unref();
+
+/** Whether the device with this key has been removed from the room on the admin page. */
+const isRemoved = (roomName, key) => {
+  const saved = Object.prototype.hasOwnProperty.call(rooms, roomName) ? rooms[roomName] : null;
+  const by = madeBy(key);
+  return Boolean(by && saved && Array.isArray(saved.removed) && saved.removed.some((entry) => entry.by === by));
+};
+const REMOVED = 'You have been removed from this room.';
+
+// Whose message it is. Nobody signs in, but each phone or browser makes itself a secret (its
+// device key) and sends it with what it posts. A message carries "by", a short mark worked out
+// from that secret; only someone who sends the same secret again can edit or delete the message.
+// The mark tells nobody the secret. (A message from before this, with no mark, still goes by name.)
+const madeBy = (key) => {
+  const secret = String(key || '');
+  return secret.length >= 16 && secret.length <= 200 ? crypto.createHash('sha256').update(secret).digest('hex').slice(0, 16) : '';
+};
+const isOwn = (message, name, key) => (message.by ? message.by === madeBy(key) : message.name === name);
+
+// Who is writing, and how far each person has read. Neither is kept on disk.
+//   POST /chat/<room>?typing=1     {"name"}  sent every few seconds while someone writes
+//   POST /chat/<room>?seen=<id>    {"name"}  the newest message this person has had on screen
+// Every answer to a follower carries "typing" (names, from the last TYPING_MS) and "seen"
+// (name -> message id), and followers are answered at once when either changes.
+const TYPING_MS = 6000;
+const roomState = (room) => {
+  const now = Date.now();
+  room.typing = room.typing || {};
+  room.seen = room.seen || {};
+  for (const name of Object.keys(room.typing)) if (now - room.typing[name] > TYPING_MS) delete room.typing[name];
+  // Raised hands (name -> when; they fall by themselves after HAND_MS) and quick reactions over
+  // the video (shown once by each follower, by id; forgotten after BURST_MS):
+  //   POST /chat/<room>?wave=1   {"name", "hand": true|false}  or  {"name", "emoji"}
+  room.hands = room.hands || {};
+  room.bursts = (room.bursts || []).filter((burst) => now - burst.time < BURST_MS);
+  for (const name of Object.keys(room.hands)) if (now - room.hands[name] > HAND_MS) delete room.hands[name];
+  // A phone sharing its screen from the app, for remote control (see handleControl).
+  if (room.screen && now - room.screen.seen > SCREEN_MS) room.screen = null;
+  const screen = room.screen
+    ? { name: room.screen.name, place: room.screen.place, by: room.screen.by, asking: room.screen.asking ? room.screen.asking.name : null, controller: room.screen.controller ? room.screen.controller.name : null }
+    : null;
+  return { typing: Object.keys(room.typing), seen: room.seen, hands: Object.keys(room.hands), bursts: room.bursts, screen };
+};
+// Remote control of a phone that shares its screen from the app. The phone says it is sharing;
+// one other person asks; the phone's owner allows that one person (by their device's mark), and
+// only then are that person's taps passed on. Everything ends when the sharing does.
+//   POST /chat/<room>?control=share   {"name", "key", "place"}  the sharing phone, every few seconds
+//   POST /chat/<room>?control=stop    {"key"}
+//   POST /chat/<room>?control=ask     {"name", "key"}           someone asks to control
+//   POST /chat/<room>?control=allow   {"key", "yes"}            the sharing phone answers the asker
+//   POST /chat/<room>?control=tap     {"key", "x", "y"[, "x2", "y2"]}  0..1 across the screen; two points swipe
+//   POST /chat/<room>?control=taps    {"key"}                   the sharing phone collects them (waits up to 20 s)
+const SCREEN_MS = 20000;
+function handleControl(req, room, query, reply) {
+  return readJson(req).then((asked) => {
+    const what = query.get('control');
+    const by = madeBy(asked.key);
+    if (!by) return reply(400, { error: 'no device' });
+    roomState(room);
+    const screen = room.screen;
+    const mine = screen && screen.by === by;
+    const unit = (value) => Math.min(1, Math.max(0, Number(value) || 0));
+    if (what === 'share') {
+      if (screen && !mine) return reply(409, { error: 'Someone else is sharing a screen.' });
+      if (mine) screen.seen = Date.now();
+      else room.screen = { by, name: tidy(asked.name, 40) || 'Someone', place: Number(asked.place) || 0, seen: Date.now(), asking: null, controller: null, taps: [], waiting: new Set() };
+      if (!mine) wakeAll(room);
+      return reply(200, {});
+    }
+    if (!screen) return reply(404, { error: 'Nobody is sharing a screen.' });
+    if (what === 'stop' && mine) { [...screen.waiting].forEach((wake) => wake()); room.screen = null; wakeAll(room); return reply(200, {}); }
+    if (what === 'ask' && !mine) { screen.asking = { by, name: tidy(asked.name, 40) || 'Someone' }; wakeAll(room); return reply(200, {}); }
+    if (what === 'allow' && mine) {
+      screen.controller = asked.yes && screen.asking ? screen.asking : null;
+      screen.asking = null;
+      screen.taps = [];
+      wakeAll(room);
+      return reply(200, {});
+    }
+    if (what === 'tap') {
+      if (!screen.controller || screen.controller.by !== by) return reply(403, { error: 'not allowed' });
+      if (screen.taps.length < 20) {
+        screen.taps.push('x2' in asked ? { x: unit(asked.x), y: unit(asked.y), x2: unit(asked.x2), y2: unit(asked.y2) } : { x: unit(asked.x), y: unit(asked.y) });
+      }
+      [...screen.waiting].forEach((wake) => wake());
+      return reply(200, {});
+    }
+    if (what === 'taps' && mine) {
+      screen.seen = Date.now();
+      const send = () => { const taps = screen.taps; screen.taps = []; reply(200, { taps, controller: screen.controller ? screen.controller.name : null }); };
+      if (screen.taps.length) return send();
+      const wake = () => { clearTimeout(timer); screen.waiting.delete(wake); send(); };
+      const timer = setTimeout(wake, 20000);
+      screen.waiting.add(wake);
+      req.on('close', () => { clearTimeout(timer); screen.waiting.delete(wake); });
+      return undefined;
+    }
+    return reply(403, { error: 'not allowed' });
+  });
+}
+const HAND_MS = 10 * 60 * 1000;
+const BURST_MS = 8000;
+const WAVES = ['👍', '❤️', '😂', '😮', '👏', '🎉'];
+let nextBurst = Date.now();
+const wakeAll = (room) => [...room.waiting].forEach((wake) => wake());
+
+async function handleEdit(req, roomName, query, reply) {
+  if (req.method !== 'POST') return reply(405, { error: 'not allowed' });
+  const room = chatRoom(roomName);
+  const reacting = query.has('react');
+  const editing = query.has('edit');
+  const id = Number(query.get(reacting ? 'react' : editing ? 'edit' : 'delete'));
+  const asked = await readJson(req);
+  const name = tidy(asked.name, 40);
+  const message = room.messages.find((m) => m.id === id);
+  if (!message || message.kind === 'info' || message.deleted) return reply(404, { error: 'no such message' });
+  if (!name) return reply(400, { error: 'no name' });
+  if (editing) {
+    //   POST /chat/<room>?edit=<message id>  {"name", "key", "text"}  new words for one's own message
+    if (!isOwn(message, name, asked.key)) return reply(403, { error: 'Only the person who wrote a message can change it.' });
+    const text = tidy(asked.text, 500);
+    if (!text || message.file) return reply(400, { error: 'This message cannot be changed.' });
+    message.text = text;
+    message.size = 1;
+    message.edited = true;
+  } else if (reacting) {
+    if (!REACTIONS.includes(asked.emoji)) return reply(400, { error: 'not a reaction' });
+    const reactions = { ...(message.reactions || {}) };
+    if (reactions[name] === asked.emoji) delete reactions[name]; else reactions[name] = asked.emoji;
+    if (Object.keys(reactions).length) message.reactions = reactions; else delete message.reactions;
+  } else {
+    if (!isOwn(message, name, asked.key)) return reply(403, { error: 'Only the person who wrote a message can delete it.' });
+    dropFile(roomName, message);
+    delete message.file;
+    delete message.reactions;
+    message.text = '';
+    message.size = 1;
+    message.deleted = true;
+  }
+  messageChanged(roomName, room, message);
+  return reply(200, {});
+}
+
+/** POST /chat/<room>?file=<name>&from=<who>, the body being the file itself. */
+function takeChatFile(req, roomName, query, reply) {
+  const room = chatRoom(roomName);
+  const dir = filesDir(roomName);
+  if (!dir) return reply(400, { error: 'no such room' });
+  if (Number(req.headers['content-length']) > FILE_MAX) return reply(413, { error: 'too big' });
+  if (isRemoved(roomName, req.headers['x-device-key'])) { req.resume(); return reply(403, { error: REMOVED }); }
+  const fileName = tidy(query.get('file'), 120).replace(/[\\/:*?"<>|]/g, '_') || 'file';
+  const type = /^[\w.+-]+\/[\w.+-]+$/.test(String(req.headers['content-type'] || '')) ? String(req.headers['content-type']) : 'application/octet-stream';
+  const id = crypto.randomBytes(12).toString('hex');
+  fs.mkdirSync(dir, { recursive: true });
+  const target = path.join(dir, id);
+  const out = fs.createWriteStream(target);
+  let size = 0;
+  let failed = false;
+  const fail = (status, error) => {
+    if (failed) return;
+    failed = true;
+    reply(status, { error });
+    req.unpipe(out);
+    out.destroy();
+    fs.rm(target, { force: true }, () => {});
+    req.resume(); // let the rest of what is being sent drain away
+  };
+  req.on('data', (chunk) => { size += chunk.length; if (size > FILE_MAX) fail(413, 'too big'); });
+  req.on('aborted', () => fail(400, 'cut short'));
+  out.on('error', () => fail(500, 'could not save'));
+  out.on('finish', () => {
+    if (failed) return;
+    if (!size) return fail(400, 'empty');
+    // The text is the file's name, which is also what a notification shows.
+    const message = {
+      id: room.nextId++, name: tidy(query.get('from'), 40) || 'Someone', text: fileName, size: 1, kind: 'chat', time: Date.now(),
+      file: { id, name: fileName, type, size },
+    };
+    const by = madeBy(req.headers['x-device-key']);
+    if (by) message.by = by;
+    // (A voice message says so, and how long it runs, so that it can be drawn as one.)
+    if (query.has('voice')) message.file.voice = Math.min(600, Math.max(1, Math.round(Number(query.get('voice')) || 1)));
+    addMessage(roomName, room, message);
+    reply(200, { id: message.id });
+  });
+  req.pipe(out);
+}
+
+/** GET /chat/<room>?get=<file id> */
+function sendChatFile(res, roomName, id) {
+  const message = chatRoom(roomName).messages.find((m) => m.file && m.file.id === id);
+  const dir = filesDir(roomName);
+  const refuse = () => { if (!res.headersSent) res.writeHead(404, CHAT_HEADERS).end(JSON.stringify({ error: 'no such file' })); else res.destroy(); };
+  if (!message || !dir) return refuse();
+  const shown = SHOWN_TYPES.test(message.file.type);
+  const stream = fs.createReadStream(path.join(dir, message.file.id));
+  stream.on('error', refuse);
+  stream.on('open', () => {
+    res.writeHead(200, {
+      ...CHAT_HEADERS,
+      'Content-Type': shown ? message.file.type : 'application/octet-stream',
+      'Content-Length': message.file.size,
+      'X-Content-Type-Options': 'nosniff',
+      'Content-Disposition': `${shown ? 'inline' : 'attachment'}; filename*=UTF-8''${encodeURIComponent(message.file.name)}`,
+      'Cache-Control': 'private, max-age=86400',
+    });
+    stream.pipe(res);
+  });
+}
+
+// Link previews. A message with a web address in it is shown with that page's title:
+//   GET /chat/<room>?preview=<address>   ->  {"title", "site"}  (empty title if there is none)
+// This server fetches the page, so that nobody's phone has to visit a link just because it was
+// posted. It must not be made to fetch things on the home network for an outsider: only http(s)
+// addresses whose name leads to a public address are fetched (each redirect is checked again),
+// only the first part of the page is read, and nothing but its title is passed on.
+const AVATAR_MAX = 200 * 1024;
+const PREVIEW_MAX = 300 * 1024;
+const PREVIEW_MS = 5000;
+const previews = new Map(); // address -> { title, site, at }
+const dns = require('dns').promises;
+const net = require('net');
+const privateAddress = (ip) => {
+  if (net.isIPv6(ip)) {
+    const low = ip.toLowerCase();
+    if (low.startsWith('::ffff:')) return privateAddress(low.slice(7));
+    return low === '::1' || low === '::' || /^f[cd]/.test(low) || /^fe[89ab]/.test(low);
+  }
+  const [a, b] = ip.split('.').map(Number);
+  return a === 0 || a === 10 || a === 127 || (a === 169 && b === 254) || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168)
+    || (a === 100 && b >= 64 && b <= 127) || a >= 224;
+};
+async function fetchTitle(address, hops = 0) {
+  const url = new URL(address);
+  if (!/^https?:$/.test(url.protocol) || hops > 3) throw new Error('not fetched');
+  const found = await dns.lookup(url.hostname, { all: true });
+  if (!found.length || found.some((entry) => privateAddress(entry.address))) throw new Error('not a public address');
+  const pinned = found[0];
+  return new Promise((resolve, reject) => {
+    const request = require(url.protocol === 'https:' ? 'https' : 'http').get(url, {
+      // (The address looked up above is the one connected to, so the name cannot change its mind in between.)
+      lookup: (host, options, done) => (options && options.all ? done(null, [pinned]) : done(null, pinned.address, pinned.family)),
+      headers: { 'User-Agent': 'Mozilla/5.0 (link preview)', Accept: 'text/html' },
+      timeout: PREVIEW_MS,
+    }, (response) => {
+      if (response.statusCode >= 300 && response.statusCode < 400 && response.headers.location) {
+        response.resume();
+        return fetchTitle(new URL(response.headers.location, url).href, hops + 1).then(resolve, reject);
+      }
+      if (response.statusCode !== 200 || !/html/.test(String(response.headers['content-type']))) { response.destroy(); return resolve(''); }
+      let page = '';
+      response.setEncoding('utf8');
+      response.on('data', (chunk) => { page += chunk; if (page.length > PREVIEW_MAX) response.destroy(); });
+      response.on('close', () => {
+        const og = /<meta[^>]+property=["']og:title["'][^>]*content=["']([^"']{1,300})["']/i.exec(page)
+          || /<meta[^>]+content=["']([^"']{1,300})["'][^>]*property=["']og:title["']/i.exec(page);
+        const plain = /<title[^>]*>([^<]{1,300})<\/title>/i.exec(page);
+        const raw = (og || plain || [])[1] || '';
+        resolve(tidy(raw.replace(/&amp;/g, '&').replace(/&quot;/g, '"').replace(/&#0?39;|&apos;/g, "'").replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/\s+/g, ' '), 140));
+      });
+      response.on('error', () => resolve(''));
+    });
+    request.on('timeout', () => request.destroy(new Error('too slow')));
+    request.on('error', reject);
+  });
+}
+async function handlePreview(query, reply) {
+  let url;
+  try { url = new URL(String(query.get('preview'))); } catch { return reply(400, { error: 'not an address' }); }
+  const key = url.href.slice(0, 500);
+  const known = previews.get(key);
+  if (known && Date.now() - known.at < 24 * 3600 * 1000) return reply(200, { title: known.title, site: known.site });
+  let title = '';
+  try { title = await fetchTitle(key); } catch { /* shown without a title */ }
+  if (previews.size > 500) previews.delete(previews.keys().next().value);
+  previews.set(key, { title, site: url.hostname, at: Date.now() });
+  return reply(200, { title, site: url.hostname });
+}
+
+// Saved chats of the listed rooms are read at the start, so that the admin page shows them.
+setImmediate(() => Object.keys(rooms).forEach((name) => chatRoom(name)));
+
+// Plain text only, trimmed and cut to length; control characters are dropped.
+const tidy = (value, max) => String(value == null ? '' : value).replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, max);
+
+// The Android app, for people to install themselves. The app file carries a call password, so it
+// is not handed to just anyone: someone who is allowed into a room (asked with ?app on its chat
+// address) gets a ticket, and the ticket downloads the file for a few minutes.
+// A copy of the release build put here on purpose, so that a build in progress never goes out.
+const APP_FILE = path.resolve(__dirname, 'app', 'x6-360-call.apk');
+const APP_PATH = /^\/app\/([a-f0-9]{32})\/x6-360-call\.apk$/;
+const APP_TICKET_MS = 10 * 60 * 1000;
+const appTickets = new Map(); // ticket -> when it stops working
+
+function makeAppTicket() {
+  const now = Date.now();
+  for (const [ticket, until] of appTickets) if (until < now) appTickets.delete(ticket);
+  const ticket = crypto.randomBytes(16).toString('hex');
+  appTickets.set(ticket, now + APP_TICKET_MS);
+  return ticket;
+}
+
+function sendApp(req, res, ticket) {
+  if (!(appTickets.get(ticket) > Date.now())) {
+    return res.writeHead(403, { 'Content-Type': 'text/plain; charset=utf-8' }).end('This download link has run out. Ask for it again from the call page.');
+  }
+  fs.stat(APP_FILE, (error, found) => {
+    if (error) return res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' }).end('The app is not here right now.');
+    res.writeHead(200, {
+      'Content-Type': 'application/vnd.android.package-archive',
+      'Content-Length': found.size,
+      'Content-Disposition': 'attachment; filename="x6-360-call.apk"',
+      'Cache-Control': 'no-store',
+    });
+    if (req.method === 'HEAD') return res.end();
+    fs.createReadStream(APP_FILE).on('error', () => res.destroy()).pipe(res);
+  });
+}
+
+// Who is in which place of a room, by name, so that a tile can carry its person's name. The media
+// server knows nothing of names, so whoever is sending says so here every few seconds:
+//   POST /chat/<room>?here=<place>  {name}   "I am in this place"; answers like the GET
+//   GET  /chat/<room>?who=1                  -> { names: { "<place>": "<name>", ... } }
+// A name that stops being repeated is forgotten.
+const WHO_FORGET_MS = 12000;
+const whoRooms = new Map(); // room -> Map(place -> { name, seen })
+
+const inCalls = new Map(); // room -> Map(caller id -> when last heard)
+const IN_CALL_MS = 12000;
+function handleWho(req, roomName, query, reply) {
+  if (!whoRooms.has(roomName)) whoRooms.set(roomName, new Map());
+  const here = whoRooms.get(roomName);
+  const answer = () => {
+    const now = Date.now();
+    const names = {};
+    for (const [place, who] of here) {
+      if (now - who.seen > WHO_FORGET_MS) here.delete(place); else names[place] = who.name;
+    }
+    if (!here.size) whoRooms.delete(roomName);
+    // Everyone in the call asks this every few seconds and says so with "in=<their id>", also
+    // those who only watch and listen; "live" is how many have asked lately. Chat screens ask
+    // without it, to show that a call is going on.
+    if (!inCalls.has(roomName)) inCalls.set(roomName, new Map());
+    const callers = inCalls.get(roomName);
+    const id = tidy(query.get('in'), 60);
+    if (id) callers.set(id, now);
+    // "out=<their id>" is said on leaving the call, so that the others' bar goes at once and
+    // does not wait for the caller to be forgotten.
+    const gone = tidy(query.get('out'), 60);
+    if (gone) callers.delete(gone);
+    for (const [caller, seen] of callers) if (now - seen > IN_CALL_MS) callers.delete(caller);
+    const live = callers.size;
+    if (!live) inCalls.delete(roomName);
+    reply(200, { names, live });
+  };
+  if (req.method !== 'POST') return answer();
+  const place = Number(query.get('here'));
+  if (!Number.isInteger(place) || place < 1 || place > 9) return reply(400, { error: 'no such place' });
+  let body = '';
+  req.on('data', (chunk) => { body += chunk; if (body.length > 2000) req.destroy(); });
+  req.on('end', () => {
+    let posted = {};
+    try { posted = JSON.parse(body) || {}; } catch { /* no name */ }
+    const name = tidy(posted.name, 40);
+    if (name) here.set(place, { name, seen: Date.now() });
+    answer();
+  });
+}
+
+// Phone-to-phone calls from anywhere: the server only introduces the two phones. The hosting
+// phone leaves its offer here under a short code it made up; the joining phone, told the code,
+// fetches the offer and leaves its answer; the host collects the answer. After that the phones
+// talk to each other directly and nothing of the call passes through here. Codes belong to a
+// room (so its password guards them), are forgotten after ten minutes, and work once.
+//   POST /chat/<room>?direct=<code>&part=offer|answer   body: the text to leave
+//   GET  /chat/<room>?direct=<code>&part=offer|answer   answer waits up to 25 s; 404 if no such code
+const DIRECT_KEEP_MS = 10 * 60 * 1000;
+const DIRECT_MAX = 64 * 1024;
+const directCalls = new Map(); // "<room>/<code>" -> { offer, answer, waiting: Set, made }
+
+function handleDirect(req, roomName, query, reply) {
+  const code = String(query.get('direct'));
+  const part = String(query.get('part'));
+  if (!/^[0-9]{6}$/.test(code) || (part !== 'offer' && part !== 'answer')) return reply(400, { error: 'bad request' });
+  const now = Date.now();
+  for (const [key, call] of directCalls) if (now - call.made > DIRECT_KEEP_MS) directCalls.delete(key);
+  const key = `${roomName}/${code}`;
+  const call = directCalls.get(key);
+
+  if (req.method === 'POST') {
+    if (part === 'offer' && call) return reply(409, { error: 'code in use' });
+    if (part === 'answer' && (!call || call.answer)) return reply(404, { error: 'no such host' });
+    let body = '';
+    let tooBig = false;
+    req.on('data', (chunk) => { body += chunk; if (body.length > DIRECT_MAX) { tooBig = true; req.destroy(); } });
+    req.on('end', () => {
+      if (tooBig || !body) return reply(400, { error: 'bad request' });
+      if (part === 'offer') {
+        if (directCalls.size >= 200) return reply(503, { error: 'busy' });
+        directCalls.set(key, { offer: body, answer: '', waiting: new Set(), made: Date.now() });
+      } else {
+        call.answer = body;
+        for (const wake of [...call.waiting]) wake();
+      }
+      reply(200, { ok: true });
+    });
+    return;
+  }
+
+  if (req.method !== 'GET') return reply(405, { error: 'not allowed' });
+  if (!call) return reply(404, { error: 'no such host' });
+  if (part === 'offer') return reply(200, { text: call.offer });
+  const send = () => {
+    if (call.answer) directCalls.delete(key); // collected: the code has done its job
+    reply(200, { text: call.answer });
+  };
+  if (call.answer) return send();
+  const wake = () => { clearTimeout(timer); call.waiting.delete(wake); send(); };
+  const timer = setTimeout(wake, CHAT_WAIT_MS);
+  call.waiting.add(wake);
+  req.on('close', () => { clearTimeout(timer); call.waiting.delete(wake); });
+}
+
+function handleChat(req, res, roomName, query) {
+  const reply = (status, body) => res.writeHead(status, CHAT_HEADERS).end(JSON.stringify(body));
+
+  if (req.method === 'OPTIONS') return res.writeHead(204, CHAT_HEADERS).end();
+
+  // A shared link names no room: the page sends the link's key and is told which room it opens.
+  // (These two also answer to a password or key, so guessing through them is slowed the same way.)
+  const guessing = (query.has('whichRoom') || query.has('find')) && cameFromOutside(req) && !fromHome(req);
+  if (guessing && shutOutFor(req)) {
+    res.setHeader('Retry-After', String(shutOutFor(req)));
+    return reply(429, { error: 'too many wrong passwords', wait: shutOutFor(req) });
+  }
+  if (query.has('whichRoom')) {
+    const sent = String(req.headers[KEY_HEADER] || '');
+    const found = Object.keys(rooms).find((name) => same(sent, shareKey(rooms[name])));
+    if (!found && guessing) noteWrong(req);
+    return found ? reply(200, { room: found }) : reply(404, { error: 'no such link' });
+  }
+  if (query.has('kit')) return handleKit(req, res, query, reply);
+  // Whether this phone is on the home network, and so may create and rename rooms.
+  if (query.has('home')) return reply(200, { home: fromHome(req) });
+  // On the home network the list of rooms shows every room there is, each with what opens it
+  // (the admin page, which also only answers there, shows the same).
+  if (query.has('rooms')) {
+    if (!fromHome(req)) return reply(403, { error: 'Only on the same network as the server.' });
+    return reply(200, { rooms: Object.keys(rooms).map((name) => ({ name, title: titleOf(name), password: rooms[name].password })) });
+  }
+  // Joining by typing a room's name: people type the display name, which may have spaces; this
+  // says which room that is. Only to whoever also has its password (or is on the home network).
+  if (query.has('find')) {
+    const found = roomCalled(tidyTitle(query.get('find')));
+    const allowed = found && (fromHome(req) || same(String(req.headers[KEY_HEADER] || ''), rooms[found].password));
+    if (!allowed && guessing) noteWrong(req);
+    return allowed ? reply(200, { room: found, title: titleOf(found) }) : reply(404, { error: 'no such room' });
+  }
+  if (query.has('create')) {
+    if (req.method !== 'POST') return reply(405, { error: 'not allowed' });
+    if (!fromHome(req)) return reply(403, { error: 'Rooms can only be created from the same network as the server.' });
+    return readJson(req).then((asked) => {
+      // Asked for as "-", the room is given a plain name of its own (an id such as "r4k7m2xq")
+      // and is known to people by the display name that was typed.
+      const title = tidyTitle(asked.title);
+      let name = roomName;
+      if (name === '-') {
+        if (!title) return reply(400, { error: 'Type a name for the room.' });
+        do { name = `r${crypto.randomBytes(5).toString('hex').slice(0, 8)}`; } while (roomExists(name));
+      }
+      const problem = createRoom(name, String(asked.password || '').trim(), title);
+      return problem ? reply(400, { error: problem }) : reply(200, { room: name, password: rooms[name].password, title: titleOf(name) });
+    });
+  }
+  if (refused(req, res, roomName)) return;
+  if (query.has('look') || query.has('looks')) return handleLooks(req, res, roomName, query, reply);
+  if (query.has('here') || query.has('who')) return handleWho(req, roomName, query, reply);
+  if (query.has('app')) return reply(200, { ticket: makeAppTicket() });
+  // For the app's "a newer version is available": the number of the build offered for download,
+  // from the note Gradle writes beside a build (copied here with the app file). 0 if unknown.
+  if (query.has('appVersion')) {
+    let code = 0;
+    let name = '';
+    try {
+      const built = JSON.parse(fs.readFileSync(path.join(path.dirname(APP_FILE), 'output-metadata.json'), 'utf8')).elements[0];
+      code = Number(built.versionCode) || 0;
+      name = String(built.versionName || '');
+    } catch { /* no build here */ }
+    return reply(200, { code: fs.existsSync(APP_FILE) ? code : 0, name });
+  }
+  // For the share buttons: the room's link key, so that a shared link never carries the password
+  // itself. Only someone already allowed into the room gets it.
+  if (query.has('link')) {
+    const saved = Object.prototype.hasOwnProperty.call(rooms, roomName) ? rooms[roomName] : null;
+    return reply(200, { key: saved && saved.linkKey ? shareKey(saved) : '' });
+  }
+  if (query.has('direct')) return handleDirect(req, roomName, query, reply);
+  const room = chatRoom(roomName);
+
+  if (req.method === 'GET' && query.has('get')) return sendChatFile(res, roomName, String(query.get('get')));
+  if (req.method === 'POST' && query.has('file')) return takeChatFile(req, roomName, query, reply);
+  if (query.has('react') || query.has('delete') || query.has('edit')) return handleEdit(req, roomName, query, reply);
+  // The mark this device's messages carry, so that it can tell which are its own.
+  if (query.has('whoami')) return readJson(req).then((asked) => reply(200, { by: madeBy(asked.key) }));
+  if (req.method === 'POST' && query.has('control')) return handleControl(req, room, query, reply);
+  if (req.method === 'POST' && (query.has('typing') || query.has('seen') || query.has('wave'))) {
+    return readJson(req).then((asked) => {
+      const name = tidy(asked.name, 40);
+      if (!name) return reply(400, { error: 'no name' });
+      roomState(room);
+      if (query.has('wave')) {
+        if (typeof asked.hand === 'boolean') {
+          if (asked.hand) room.hands[name] = Date.now(); else delete room.hands[name];
+        } else if (WAVES.includes(asked.emoji)) {
+          room.bursts.push({ id: nextBurst++, name, emoji: asked.emoji, time: Date.now() });
+        } else return reply(400, { error: 'no such reaction' });
+        wakeAll(room);
+      } else if (query.has('typing')) {
+        if (asked.stop) delete room.typing[name]; else room.typing[name] = Date.now();
+        wakeAll(room);
+      } else {
+        const id = Number(query.get('seen'));
+        if (id > (room.seen[name] || 0) && room.messages.some((m) => m.id === id)) { room.seen[name] = id; wakeAll(room); }
+      }
+      return reply(200, {});
+    });
+  }
+
+  // Saved viewpoints of the 360 view ("crib", "door"): whoever turns the view can jump to one.
+  //   GET  /chat/<room>?spots=1        ->  {"spots": [{"name", "yaw", "pitch"}]}
+  //   POST /chat/<room>?spot=<name>    {"yaw", "pitch"} saves or replaces it; {"remove": true} drops it
+  // Kept with the room where it has been added (so they survive a restart), else in memory.
+  if (query.has('spots') || query.has('spot')) {
+    const added = Object.prototype.hasOwnProperty.call(rooms, roomName) ? rooms[roomName] : null;
+    const spots = (added ? added.spots : room.spots) || [];
+    if (req.method === 'GET') return reply(200, { spots });
+    return readJson(req).then((asked) => {
+      const name = tidy(query.get('spot'), 24);
+      if (!name) return reply(400, { error: 'no name' });
+      const next = spots.filter((spot) => spot.name.toLowerCase() !== name.toLowerCase());
+      if (!asked.remove) {
+        const yaw = Number(asked.yaw), pitch = Number(asked.pitch);
+        if (!Number.isFinite(yaw) || !Number.isFinite(pitch)) return reply(400, { error: 'no direction' });
+        if (next.length >= 8) return reply(400, { error: 'There are already 8 viewpoints: remove one first.' });
+        next.push({ name, yaw, pitch });
+      }
+      if (added) { added.spots = next; saveRooms(); } else room.spots = next;
+      return reply(200, { spots: next });
+    });
+  }
+  if (req.method === 'GET' && query.has('preview')) return handlePreview(query, reply);
+  // Profile pictures. A device's picture is kept under its mark (see madeBy), whichever room it
+  // was sent through, and shown beside that device's messages.
+  //   POST /chat/<room>?avatar=1      the picture itself (a small JPEG), with X-Device-Key
+  //   GET  /chat/<room>?avatar=<by>   that device's picture, or 404
+  if (query.has('avatar')) {
+    const dir = path.join(CHAT_DIR, 'avatars');
+    if (req.method === 'POST') {
+      const by = madeBy(req.headers['x-device-key']);
+      if (!by) return reply(400, { error: 'no device key' });
+      const parts = [];
+      let size = 0;
+      req.on('data', (chunk) => { size += chunk.length; if (size > AVATAR_MAX) { reply(413, { error: 'too big' }); req.destroy(); } else parts.push(chunk); });
+      req.on('end', () => {
+        if (res.writableEnded) return;
+        const picture = Buffer.concat(parts);
+        // (Only a JPEG is taken, told by how it starts, since it is handed back as one.)
+        if (picture.length < 100 || picture[0] !== 0xff || picture[1] !== 0xd8) return reply(400, { error: 'not a JPEG picture' });
+        fs.mkdirSync(dir, { recursive: true });
+        fs.writeFileSync(path.join(dir, `${by}.jpg`), picture);
+        reply(200, { by });
+      });
+      return;
+    }
+    const by = String(query.get('avatar'));
+    if (!/^[a-f0-9]{16}$/.test(by)) return reply(404, { error: 'none' });
+    return fs.readFile(path.join(dir, `${by}.jpg`), (error, picture) => {
+      if (error) return reply(404, { error: 'none' });
+      res.writeHead(200, { ...CHAT_HEADERS, 'Content-Type': 'image/jpeg', 'Content-Length': picture.length, 'X-Content-Type-Options': 'nosniff', 'Cache-Control': 'private, max-age=300' });
+      res.end(picture);
+    });
+  }
+  // For the list of rooms: GET ?peek=<last message id read>&by=<this device's mark> gives the
+  // room's newest message and how many others have written since the one read.
+  if (req.method === 'GET' && query.has('peek')) {
+    const since = Number(query.get('peek')) || 0;
+    const by = String(query.get('by') || '');
+    const said = room.messages.filter((m) => m.kind !== 'info');
+    const last = said[said.length - 1];
+    return reply(200, {
+      title: titleOf(roomName), // the room's display name, which a list of rooms keeps up to date from here
+      last: last ? { name: last.name, text: last.deleted ? 'deleted a message' : last.file ? (last.file.voice ? 'Voice message' : `📎 ${last.file.name}`) : last.text.slice(0, 80), time: last.time } : null,
+      unread: since ? said.filter((m) => m.id > since && !m.deleted && !(by && m.by === by)).length : 0,
+    });
+  }
+  // The whole chat as a text file, to keep: GET ?export=1
+  if (req.method === 'GET' && query.has('export')) {
+    const two = (n) => String(n).padStart(2, '0');
+    const when = (time) => { const d = new Date(time); return `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())} ${two(d.getHours())}:${two(d.getMinutes())}`; };
+    const lines = room.messages.map((m) => {
+      const what = m.deleted ? '(deleted)' : m.file ? `[file: ${m.file.name}]` : m.text;
+      return m.kind === 'info' ? `[${when(m.time)}] * ${what}` : `[${when(m.time)}] ${m.name}: ${what}${m.edited ? ' (edited)' : ''}`;
+    });
+    const text = Buffer.from(`Chat of room ${roomName}, saved ${when(Date.now())}\r\n\r\n${lines.join('\r\n')}\r\n`, 'utf8');
+    res.writeHead(200, { ...CHAT_HEADERS, 'Content-Type': 'text/plain; charset=utf-8', 'Content-Length': text.length, 'Content-Disposition': `attachment; filename="chat-${roomName.replace(/[^A-Za-z0-9_-]/g, '_')}.txt"` });
+    return res.end(text);
+  }
+  if (req.method === 'GET') {
+    // Searching: GET ?search=<words> gives the newest messages that contain them, newest first.
+    if (query.has('search')) {
+      const words = tidy(query.get('search'), 80).toLowerCase();
+      const found = words ? room.messages.filter((m) => m.kind !== 'info' && !m.deleted && m.text.toLowerCase().includes(words)) : [];
+      return reply(200, { messages: found.slice(-50).reverse() });
+    }
+    const after = Number(query.get('after'));
+    // Scrolling back: GET ?before=<oldest id shown> gives the batch of messages just before it,
+    // oldest first, and whether there are more before those.
+    if (query.has('before')) {
+      const before = Number(query.get('before'));
+      const end = room.messages.findIndex((m) => m.id >= before);
+      const upTo = end < 0 ? room.messages.length : end;
+      const start = Math.max(0, upTo - CHAT_FIRST_LOAD);
+      return reply(200, { messages: room.messages.slice(start, upTo), more: start > 0 });
+    }
+    if (!query.has('after')) {
+      return reply(200, { messages: room.messages.slice(-CHAT_FIRST_LOAD), rev: room.rev, more: room.messages.length > CHAT_FIRST_LOAD, ...roomState(room) });
+    }
+    // (A follower that sends no rev is an older app: it gets new messages only, as before.)
+    const seen = query.has('rev') ? Number(query.get('rev')) : Infinity;
+    const edits = () => room.edits.filter((edit) => edit.rev > seen).map((edit) => edit.message);
+    const send = () => reply(200, { messages: room.messages.filter((m) => m.id > after), edits: edits(), rev: room.rev, ...roomState(room) });
+    if (room.messages.some((m) => m.id > after) || edits().length) return send();
+    // Nothing new yet: hold the request open until something arrives or the wait runs out.
+    const wake = () => { clearTimeout(timer); room.waiting.delete(wake); send(); };
+    const timer = setTimeout(wake, CHAT_WAIT_MS);
+    room.waiting.add(wake);
+    req.on('close', () => { clearTimeout(timer); room.waiting.delete(wake); });
+    return;
+  }
+
+  if (req.method === 'POST') {
+    let body = '';
+    req.on('data', (chunk) => {
+      body += chunk;
+      if (body.length > CHAT_MAX_BODY) { reply(413, { error: 'too long' }); req.destroy(); }
+    });
+    req.on('end', () => {
+      if (res.writableEnded) return;
+      let posted;
+      try { posted = JSON.parse(body); } catch { return reply(400, { error: 'not JSON' }); }
+      const text = tidy(posted && posted.text, 500);
+      const name = tidy(posted && posted.name, 40) || 'Someone';
+      if (!text) return reply(400, { error: 'empty' });
+      if (isRemoved(roomName, posted.key)) return reply(403, { error: REMOVED });
+      // A like can be sent larger by holding its button: size 1 is normal, 3 the largest.
+      const size = Math.min(3, Math.max(1, Number(posted.size) || 1));
+      const message = { id: room.nextId++, name, text, size, kind: posted.kind === 'info' ? 'info' : posted.kind === 'ring' ? 'ring' : 'chat', time: Date.now() };
+      // (kind "ring" is someone calling the room: the others' phones and pages ring for it.)
+      const by = madeBy(posted.key);
+      if (by && message.kind !== 'info') message.by = by;
+      if (room.typing) delete room.typing[name]; // sent: no longer writing
+      // A reply carries a short copy of what it answers ("reply": that message's id when
+      // posting), so that it can be shown above the reply even once the original has scrolled away.
+      const answered = posted.reply && room.messages.find((m) => m.id === Number(posted.reply) && m.kind !== 'info' && !m.deleted);
+      if (answered && message.kind === 'chat') {
+        message.reply = { id: answered.id, name: answered.name, text: answered.file ? `📎 ${answered.file.name}` : answered.text.slice(0, 120) };
+      }
+      reply(200, { id: message.id });
+      addMessage(roomName, room, message);
+    });
+    return;
+  }
+  res.writeHead(405, CHAT_HEADERS).end();
+}
+
+// ---------------------------------------------------------------------------------------------
+// The shared view. A whole 360 picture is mostly never looked at, so the phone with the camera
+// sends it small, and also sends one sharp picture of just the part being looked at (to
+// <room>-v1). Everyone in the room looks the same way, which is what lets one sharp picture serve
+// every viewer, and one person at a time turns the view: whoever pressed the motion button last,
+// or, while nobody has, whoever swiped first (until they have been still for a moment). This
+// server keeps that one direction and who holds the controls, and passes changes along, on the
+// chat address:
+//   POST /chat/<room>?look=<viewer id>   {"tanH", "tanV", "name"}  ->  the state below
+//        how wide this viewer's screen sees; sent about once a second, so that it is known they
+//        are still watching. Add "yaw" and "pitch" to turn the view (ignored unless this viewer
+//        holds the controls or nobody does), "claim": true to take the controls and keep them,
+//        "release": true to hand them back.
+//   GET  /chat/<room>?looks=<version>    ->  {"version", "yaw", "pitch", "tanH", "tanV", "viewers", "holder"}
+//        asked by the phone and by every viewer; waits up to 10 s for something to change.
+//        tanH and tanV are what the sharp picture must cover to fill every viewer's screen.
+// Nothing is kept: a viewer who stops reporting is forgotten after a few seconds.
+// ---------------------------------------------------------------------------------------------
+const LOOK_FORGET_MS = 4000;    // a viewer silent this long has gone
+const LOOKS_WAIT_MS = 10000;
+const HOLD_IDLE_MS = 3000;      // someone steering by swiping keeps the controls this long after their last move
+const MAX_LOOK_PITCH = Math.PI / 2 - 0.01;
+const lookRooms = new Map();    // room -> { version, yaw, pitch, viewers: Map<id, {tanH, tanV, seen}>, waiting: Set }
+
+function handleLooks(req, res, roomName, query, reply) {
+  if (!lookRooms.has(roomName)) {
+    lookRooms.set(roomName, { version: 1, yaw: 0, pitch: 0, need: '', holder: null, viewers: new Map(), waiting: new Set() });
+  }
+  const room = lookRooms.get(roomName);
+  const state = () => {
+    const seeing = [...room.viewers.values()];
+    return {
+      version: room.version,
+      yaw: room.yaw,
+      pitch: room.pitch,
+      tanH: Math.max(0, ...seeing.map((viewer) => viewer.tanH)),
+      tanV: Math.max(0, ...seeing.map((viewer) => viewer.tanV)),
+      viewers: seeing.length,
+      holder: room.holder
+        ? { id: room.holder.id, name: room.holder.name, kept: room.holder.kept, locked: Boolean(room.holder.locked) }
+        : null,
+    };
+  };
+  const changed = () => { room.version++; [...room.waiting].forEach((wake) => wake()); };
+  // What the sharp picture has to cover changes when viewers come, go, zoom or turn their phones.
+  const noteNeed = () => {
+    const { tanH, tanV, viewers } = state();
+    const need = `${tanH.toFixed(2)} ${tanV.toFixed(2)} ${viewers > 0}`;
+    if (need === room.need) return false;
+    room.need = need;
+    return true;
+  };
+  const now = Date.now();
+  for (const [id, viewer] of room.viewers) if (now - viewer.seen > LOOK_FORGET_MS) room.viewers.delete(id);
+  // The controls come free when their holder leaves, or (if taken by swiping) stops turning.
+  let freed = false;
+  // (The phone with the 360 camera is not a viewer; it counts as there while it keeps saying so.)
+  const holderGone = room.holder && (room.holder.host
+    ? now - room.holder.seen > 2 * LOOK_FORGET_MS
+    : !room.viewers.has(room.holder.id));
+  if (room.holder && (holderGone || (!room.holder.kept && now - room.holder.moved > HOLD_IDLE_MS))) {
+    room.holder = null;
+    freed = true;
+  }
+  if (noteNeed() || freed) changed();
+
+  if (req.method === 'GET' && query.has('looks')) {
+    const send = () => reply(200, state());
+    if (Number(query.get('looks')) !== room.version) return send();
+    const wake = () => { clearTimeout(timer); room.waiting.delete(wake); send(); };
+    const timer = setTimeout(wake, LOOKS_WAIT_MS);
+    room.waiting.add(wake);
+    req.on('close', () => { clearTimeout(timer); room.waiting.delete(wake); });
+    return;
+  }
+
+  if (req.method === 'POST' && query.has('look')) {
+    const id = tidy(query.get('look'), 40);
+    let body = '';
+    req.on('data', (chunk) => {
+      body += chunk;
+      if (body.length > CHAT_MAX_BODY) { reply(413, { error: 'too long' }); req.destroy(); }
+    });
+    req.on('end', () => {
+      if (res.writableEnded) return;
+      let posted;
+      try { posted = JSON.parse(body); } catch { return reply(400, { error: 'not JSON' }); }
+      const number = (value, low, high, otherwise) => {
+        const n = Number(value);
+        return Number.isFinite(n) ? Math.min(high, Math.max(low, n)) : otherwise;
+      };
+      if (!id || !posted) return reply(400, { error: 'empty' });
+      // The phone with the 360 camera (host) can turn and lock the view, but it is not watching
+      // the sharp picture, so it is not counted among the viewers that picture has to cover.
+      const host = posted.host === true;
+      if (!host) {
+        if (!room.viewers.has(id) && room.viewers.size >= 50) return reply(200, state());
+        room.viewers.set(id, {
+          tanH: number(posted.tanH, 0.05, 6, 1),
+          tanV: number(posted.tanV, 0.05, 6, 1),
+          seen: Date.now(),
+        });
+      }
+      const before = `${room.yaw} ${room.pitch} ${room.holder && room.holder.id} ${room.holder && room.holder.locked}`;
+      const mine = room.holder && room.holder.id === id;
+      if (mine) room.holder.seen = Date.now();
+      const taker = () => ({ id, name: tidy(posted.name, 40) || 'Someone', host, seen: Date.now(), moved: Date.now() });
+      // The host's lock: the view is theirs until they unlock it; nobody can take it meanwhile.
+      const lockedByOther = room.holder && room.holder.locked && !mine;
+      if (host && posted.lock === true) room.holder = { ...taker(), kept: true, locked: true };
+      else if (host && posted.lock === false && mine) room.holder = null;
+      // Taking the controls outright (the motion button), and handing them back.
+      else if (posted.claim && !lockedByOther) room.holder = { ...taker(), kept: true };
+      else if (posted.release && mine && !room.holder.locked) room.holder = null;
+      // Turning the view: allowed for whoever holds the controls, or anyone while nobody does
+      // (which gives them the controls until they have been still for a moment).
+      if (Number.isFinite(Number(posted.yaw)) && Number.isFinite(Number(posted.pitch))) {
+        // The phone with the camera comes first: when it points the view, it takes the controls
+        // from whoever has them (they come free again once it has been still for a moment).
+        if (!room.holder || (host && !mine)) room.holder = { ...taker(), kept: false };
+        if (room.holder.id === id) {
+          room.yaw = number(posted.yaw, -1e6, 1e6, 0);
+          room.pitch = number(posted.pitch, -MAX_LOOK_PITCH, MAX_LOOK_PITCH, 0);
+          room.holder.moved = Date.now();
+        }
+      }
+      const turned = before !== `${room.yaw} ${room.pitch} ${room.holder && room.holder.id} ${room.holder && room.holder.locked}`;
+      if (noteNeed() || turned) changed();
+      reply(200, state());
+    });
+    return;
+  }
+  res.writeHead(405, CHAT_HEADERS).end();
+}
+
+// ---------------------------------------------------------------------------------------------
+// Call setup, passed on to the media server. Starting or joining a call begins with one small web
+// request to the media server (port 8889). Passing those through here, under /media/, means the
+// page, the chat and the call setup all live at one address, so a single https address is enough
+// for people outside the home network. The sound and pictures themselves do not come through
+// here: they travel straight between each device and the media server (UDP port 8189).
+// ---------------------------------------------------------------------------------------------
+const MEDIA_HOST = '127.0.0.1';
+const MEDIA_PORT = Number(process.env.MEDIA_PORT) || 8889;
+// Only the two kinds of address a call uses: /<room>/whip and /<room>/whep, and their sessions.
+const MEDIA_PATH = /^\/media(\/[^/?]+\/(?:whip|whep)(?:\/[^?]*)?)(\?.*)?$/;
+
+function passToMediaServer(req, res, path) {
+  // The browser's question "may I send this?" is answered here, since the media server does not
+  // know about the password header.
+  if (req.method === 'OPTIONS') return res.writeHead(204, ASK_FIRST_HEADERS).end();
+  // The first part of the address is the room, or one person's place in it.
+  let streamName = path.split('/')[1] || '';
+  try { streamName = decodeURIComponent(streamName); } catch { /* keep it as sent */ }
+  if (refused(req, res, roomOfStream(streamName))) return;
+  const headers = { ...req.headers, host: `${MEDIA_HOST}:${MEDIA_PORT}` };
+  delete headers[KEY_HEADER]; // the media server has no use for the password
+  const upstream = http.request({
+    host: MEDIA_HOST,
+    port: MEDIA_PORT,
+    method: req.method,
+    path,
+    headers,
+  }, (answer) => {
+    const headers = { ...answer.headers };
+    // The media server names the new session by its own path; here that path sits under /media.
+    if (typeof headers.location === 'string' && headers.location.startsWith('/')) {
+      headers.location = '/media' + headers.location;
+    }
+    res.writeHead(answer.statusCode, headers);
+    answer.pipe(res);
+  });
+  upstream.on('error', () => {
+    if (!res.headersSent) res.writeHead(502, { 'Content-Type': 'text/plain; charset=utf-8' });
+    res.end('The media server is not running.');
+  });
+  req.pipe(upstream);
+}
+
+// ---------------------------------------------------------------------------------------------
+// The admin page: http://localhost:8080/admin, on this PC only and with no password.
+//   GET  /admin                 the page (admin.html beside this file)
+//   GET  /admin/state           the rooms, their passwords and links, and who is connected
+//   POST /admin/add-room        {"room": "...", "password": "..."}   (password optional: one is made up)
+//   POST /admin/delete-room     {"room": "..."}   also disconnects everyone in it and clears its chat
+//   POST /admin/password        {"room": "...", "password": "..."}  or  {"room": "...", "generate": true}
+//   POST /admin/new-link        {"room": "..."}   a new link key; links handed out before stop working
+//   POST /admin/clear-chat      {"room": "..."}
+//   POST /admin/kick            {"id": "<connection id>"}
+// It answers this PC and devices on the home network only (http://<this PC's number>:8080/admin).
+// Requests through the https program, and web pages elsewhere trying to reach it, are refused.
+// ---------------------------------------------------------------------------------------------
+const API_PORT = 9997; // the media server's control port (mediamtx.yml: apiAddress)
+const PASSWORD_MIN = 8;
+
+// This PC, or a device on the home network (its Wi-Fi or cable). The address typed must be this
+// PC's own number or "localhost", which stops a web page elsewhere from reaching in by a trick name.
+const HOME_ADDRESS = /^(127\.\d+\.\d+\.\d+|10\.\d+\.\d+\.\d+|192\.168\.\d+\.\d+|172\.(1[6-9]|2\d|3[01])\.\d+\.\d+)$/;
+// Names this PC may be called by on the home network: its own, and "home", which the router is
+// told points here (a local DNS record), so the admin page is http://home/admin.
+const ADMIN_NAMES = [require('os').hostname().toLowerCase(), 'home'];
+function isThisPc(req) {
+  const from = (req.socket.remoteAddress || '').replace(/^::ffff:/, '');
+  const local = from === '::1' || HOME_ADDRESS.test(from);
+  const host = String(req.headers.host || '').replace(/:\d+$/, '');
+  const origin = req.headers.origin;
+  const named = host.toLowerCase().replace(/\.local$/, '');
+  const ownName = named === 'localhost' || ADMIN_NAMES.includes(named);
+  return local && !cameFromOutside(req) && (ownName || HOME_ADDRESS.test(host)) &&
+    (!origin || origin === `http://${req.headers.host}`);
+}
+
+/** Asks the media server's control port; resolves to the parsed answer, or null if it failed. */
+function mediaApi(method, apiPath) {
+  return new Promise((resolve) => {
+    const request = http.request({ host: MEDIA_HOST, port: API_PORT, method, path: apiPath }, (answer) => {
+      let body = '';
+      answer.on('data', (chunk) => { body += chunk; });
+      answer.on('end', () => {
+        if (answer.statusCode < 200 || answer.statusCode > 299) return resolve(null);
+        try { resolve(body ? JSON.parse(body) : {}); } catch { resolve({}); }
+      });
+    });
+    request.on('error', () => resolve(null));
+    request.end();
+  });
+}
+
+// The public name is whatever the https program is set up for.
+function publicName() {
+  try {
+    const found = /^([a-z0-9-]+(?:\.[a-z0-9-]+)+)\s*\{/mi.exec(fs.readFileSync(path.join(__dirname, 'caddy', 'Caddyfile'), 'utf8'));
+    return found ? found[1] : null;
+  } catch { return null; }
+}
+
+async function adminState() {
+  const listed = await mediaApi('GET', '/v3/paths/list?itemsPerPage=1000');
+  const site = publicName();
+  const shown = new Map();
+  const roomFor = (name) => {
+    if (!shown.has(name)) {
+      const saved = Object.prototype.hasOwnProperty.call(rooms, name) ? rooms[name] : null;
+      shown.set(name, {
+        name,
+        title: titleOf(name),
+        // A room that was never added can only be in use from the home network.
+        added: Boolean(saved),
+        password: saved ? saved.password : null,
+        link: saved && site ? `https://${site}/call/#k=${shareKey(saved)}` : null,
+        camera: null, people: [], viewers: 0, chatMessages: 0, chatNames: [],
+      });
+    }
+    return shown.get(name);
+  };
+  Object.keys(rooms).forEach(roomFor);
+  for (const item of (listed && listed.items) || []) {
+    if (SHARP.test(item.name)) continue; // a sharp view is part of the camera's picture, not a person
+    const place = PLACE.exec(item.name);
+    const room = roomFor(place ? place[1] : item.name);
+    const sender = item.source && item.source.id ? { id: item.source.id, path: item.name } : null;
+    if (place) { if (sender) room.people.push(sender); } else {
+      room.camera = sender;
+      room.viewers = (item.readers || []).length;
+    }
+  }
+  for (const [name, chat] of chatRooms) {
+    if (!chat.messages.length && !shown.has(name)) continue; // only looked at, never used
+    const room = roomFor(name);
+    room.chatMessages = chat.messages.length;
+    room.chatNames = [...new Set(chat.messages.filter((m) => m.kind === 'chat').map((m) => m.name))].slice(-12);
+    // What its attachments take on disk, and the devices that have written (to remove one).
+    const files = chat.messages.filter((m) => m.file);
+    room.files = files.length;
+    room.fileBytes = files.reduce((sum, m) => sum + (Number(m.file.size) || 0), 0);
+    const devices = new Map();
+    for (const m of chat.messages) if (m.by) devices.set(m.by, m.name);
+    room.devices = [...devices].map(([by, name]) => ({ by, name })).slice(-20);
+  }
+  for (const room of shown.values()) {
+    const saved = Object.prototype.hasOwnProperty.call(rooms, room.name) ? rooms[room.name] : null;
+    room.keepDays = saved ? Number(saved.keepDays) || 0 : 0;
+    room.removed = saved && Array.isArray(saved.removed) ? saved.removed : [];
+  }
+  return {
+    mediaServerUp: listed !== null,
+    publicName: site,
+    kit: (() => {
+      const kit = loadKit();
+      return {
+        testRoom: kit.testRoom,
+        link: kit.shareKey && site ? `https://${site}/call/kit#k=${kit.shareKey}` : '',
+        files: Object.keys(KIT_FILES).filter((name) => fs.existsSync(KIT_FILES[name].file)),
+        sdk: fs.existsSync(KIT_SDK.file) ? KIT_SDK.name : '',
+      };
+    })(),
+    rooms: [...shown.values()].sort((a, b) => a.name.localeCompare(b.name)),
+    // Addresses shut out just now for too many wrong passwords (see noteWrong).
+    blocked: [...guessers].filter(([, guesser]) => guesser.until > Date.now())
+      .map(([address, guesser]) => ({ address, minutes: Math.ceil((guesser.until - Date.now()) / 60000), times: guesser.times })),
+  };
+}
+
+// What is handed to someone who builds another app for this server (the iPhone app, say), kept
+// together on the admin page: the written brief and the two files it refers to, to download, and
+// a room to test in (which one it is, is noted in dev-kit.json beside this file).
+const KIT_FILE = path.join(__dirname, 'dev-kit.json');
+const KIT_FILES = {
+  brief: { file: path.join(__dirname, '..', 'IOS-APP-BRIEF.md'), name: 'IOS-APP-BRIEF.md', type: 'text/markdown; charset=utf-8' },
+  page: { file: path.join(ROOT, 'index.html'), name: 'index.html', type: 'text/html; charset=utf-8' },
+  server: { file: __filename, name: 'serve-viewer.js', type: 'text/javascript; charset=utf-8' },
+};
+function loadKit() {
+  let kept = {};
+  try { kept = JSON.parse(fs.readFileSync(KIT_FILE, 'utf8')) || {}; } catch { /* nothing kept yet */ }
+  return {
+    testRoom: roomExists(String(kept.testRoom || '')) ? String(kept.testRoom) : '',
+    // The key of the link that lets someone outside download the files; empty while there is none.
+    shareKey: /^[A-Za-z0-9_-]{20,}$/.test(String(kept.shareKey || '')) ? String(kept.shareKey) : '',
+  };
+}
+const saveKit = (kit) => fs.writeFileSync(KIT_FILE, JSON.stringify({ testRoom: kit.testRoom, shareKey: kit.shareKey }, null, 2) + '\n');
+
+// The link for a developer: <site>/call/kit#k=<key> opens kit.html, a page that lists the files
+// and fetches them with the key in the X-Call-Key header (never in an address, so it is not
+// written to logs or history beyond the link itself). The key is long and random, travels only
+// over https, and stops working when a new link is made or the link is turned off.
+//   GET /chat/-?kit=list             ->  {"files": [{"id", "name", "size"}], "testLink"}
+//   GET /chat/-?kit=<brief|page|server>   the file itself
+//   GET /chat/-?kit=zip              all of them in one zip file
+
+/** A zip file holding [entries] ({name, data}), written by hand: there are only a few small files. */
+function makeZip(entries) {
+  const zlib = require('zlib');
+  const table = Array.from({ length: 256 }, (_, n) => { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; return c >>> 0; });
+  const crcOf = (data) => { let c = 0xffffffff; for (const byte of data) c = table[(c ^ byte) & 0xff] ^ (c >>> 8); return (c ^ 0xffffffff) >>> 0; };
+  const now = new Date();
+  const time = (now.getHours() << 11) | (now.getMinutes() << 5) | (now.getSeconds() >> 1);
+  const date = ((now.getFullYear() - 1980) << 9) | ((now.getMonth() + 1) << 5) | now.getDate();
+  const parts = [];
+  const index = [];
+  let offset = 0;
+  for (const entry of entries) {
+    const name = Buffer.from(entry.name, 'utf8');
+    const packed = zlib.deflateRawSync(entry.data);
+    const crc = crcOf(entry.data);
+    // (What both headers share: version, flags (UTF-8 names), method, time, date, crc, sizes, name length.)
+    const common = Buffer.alloc(26);
+    common.writeUInt16LE(20, 0); common.writeUInt16LE(0x0800, 2); common.writeUInt16LE(8, 4);
+    common.writeUInt16LE(time, 6); common.writeUInt16LE(date, 8); common.writeUInt32LE(crc, 10);
+    common.writeUInt32LE(packed.length, 14); common.writeUInt32LE(entry.data.length, 18); common.writeUInt16LE(name.length, 22);
+    const local = Buffer.concat([Buffer.from([0x50, 0x4b, 3, 4]), common, name, packed]);
+    const central = Buffer.alloc(46);
+    central.writeUInt32LE(0x02014b50, 0); central.writeUInt16LE(20, 4); common.copy(central, 6);
+    central.writeUInt32LE(offset, 42);
+    index.push(Buffer.concat([central, name]));
+    parts.push(local);
+    offset += local.length;
+  }
+  const listing = Buffer.concat(index);
+  const end = Buffer.alloc(22);
+  end.writeUInt32LE(0x06054b50, 0); end.writeUInt16LE(entries.length, 8); end.writeUInt16LE(entries.length, 10);
+  end.writeUInt32LE(listing.length, 12); end.writeUInt32LE(offset, 16);
+  return Buffer.concat([...parts, listing, end]);
+}
+const KIT_ZIP = '360call-reference.zip';
+
+// Insta360's iPhone SDK, as downloaded from Insta360, is offered beside the zip. It is far too
+// large to pack or to hold in a browser's memory, so it is sent straight from the disk:
+//   GET /chat/-?kit=sdk              with the key in the header (a command-line download), or
+//   GET /chat/-?kit=ticket           ->  {"ticket"}, good for ten minutes, and then
+//   GET /chat/-?kit=sdk&ticket=<ticket>   which a browser can simply be sent to
+const KIT_SDK = { file: 'D:\\Downloads\\iOS-SDK-V1.11.3.zip', name: 'iOS-SDK-V1.11.3.zip' };
+const kitTickets = new Map(); // ticket -> when it stops working
+
+function handleKit(req, res, query, reply) {
+  const kit = loadKit();
+  const sent = String(req.headers[KEY_HEADER] || '');
+  const wanted = String(query.get('kit'));
+  const now = Date.now();
+  for (const [ticket, until] of kitTickets) if (until < now) kitTickets.delete(ticket);
+  const keyed = Boolean(kit.shareKey) && same(sent, kit.shareKey);
+  // (A ticket only ever fetches the SDK, and only while the link it came from is still on.)
+  const ticketed = Boolean(kit.shareKey) && wanted === 'sdk' && kitTickets.get(String(query.get('ticket'))) > now;
+  if (req.method !== 'GET' || !(keyed || ticketed)) return reply(404, { error: 'This link does not work (any more).' });
+  if (wanted === 'ticket') {
+    const ticket = crypto.randomBytes(16).toString('hex');
+    kitTickets.set(ticket, now + APP_TICKET_MS);
+    return reply(200, { ticket });
+  }
+  if (wanted === 'sdk') {
+    return fs.stat(KIT_SDK.file, (error, found) => {
+      if (error) return reply(404, { error: 'That file is not here.' });
+      res.writeHead(200, {
+        ...CHAT_HEADERS, 'Content-Type': 'application/zip', 'Content-Length': found.size, 'Cache-Control': 'no-store',
+        'X-Content-Type-Options': 'nosniff', 'Content-Disposition': `attachment; filename="${KIT_SDK.name}"`,
+      });
+      fs.createReadStream(KIT_SDK.file).on('error', () => res.destroy()).pipe(res);
+    });
+  }
+  if (wanted === 'list') {
+    const files = Object.keys(KIT_FILES).filter((id) => fs.existsSync(KIT_FILES[id].file))
+      .map((id) => ({ id, name: KIT_FILES[id].name, size: fs.statSync(KIT_FILES[id].file).size }));
+    const site = publicName();
+    const test = kit.testRoom && site ? `https://${site}/call/#k=${shareKey(rooms[kit.testRoom])}` : '';
+    const sdk = fs.existsSync(KIT_SDK.file) ? { name: KIT_SDK.name, size: fs.statSync(KIT_SDK.file).size } : null;
+    return reply(200, { files, zip: KIT_ZIP, sdk, testLink: test, testTitle: kit.testRoom ? titleOf(kit.testRoom) : '' });
+  }
+  if (wanted === 'zip') {
+    let data;
+    try {
+      data = makeZip(Object.values(KIT_FILES).filter((file) => fs.existsSync(file.file))
+        .map((file) => ({ name: file.name, data: fs.readFileSync(file.file) })));
+    } catch { return reply(500, { error: 'The files could not be packed.' }); }
+    return res.writeHead(200, {
+      ...CHAT_HEADERS, 'Content-Type': 'application/zip', 'Content-Length': data.length, 'Cache-Control': 'no-store',
+      'X-Content-Type-Options': 'nosniff', 'Content-Disposition': `attachment; filename="${KIT_ZIP}"`,
+    }).end(data);
+  }
+  const kitFile = Object.prototype.hasOwnProperty.call(KIT_FILES, wanted) ? KIT_FILES[wanted] : null;
+  if (!kitFile) return reply(404, { error: 'no such file' });
+  return fs.readFile(kitFile.file, (error, data) => {
+    if (error) return reply(404, { error: 'That file is not here.' });
+    res.writeHead(200, {
+      ...CHAT_HEADERS, 'Content-Type': 'application/octet-stream', 'Content-Length': data.length, 'Cache-Control': 'no-store',
+      'X-Content-Type-Options': 'nosniff', 'Content-Disposition': `attachment; filename="${kitFile.name}"`,
+    }).end(data);
+  });
+}
+
+async function disconnectRoom(roomName) {
+  const sessions = await mediaApi('GET', '/v3/webrtcsessions/list?itemsPerPage=1000');
+  for (const session of (sessions && sessions.items) || []) {
+    if (roomOfStream(session.path || '') === roomName) await mediaApi('POST', `/v3/webrtcsessions/kick/${session.id}`);
+  }
+}
+
+function clearChat(roomName) {
+  // Through chatRoom, so that a chat saved on disk and not opened since the last start goes too.
+  const chat = chatRoom(roomName);
+  const files = filesDir(roomName);
+  if (files) fs.rmSync(files, { recursive: true, force: true });
+  chat.messages = [];
+  chat.nextId = Math.max(chat.nextId, Date.now());
+  saveChatSoon(roomName);
+  // Pages that have the room open keep their old lines until reloaded; new arrivals see none.
+}
+
+async function handleAdmin(req, res, urlPath) {
+  const reply = (status, body) => res.writeHead(status, {
+    'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store',
+  }).end(JSON.stringify(body));
+
+  if (!isThisPc(req)) return res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' }).end('Not found');
+
+  if (req.method === 'GET' && (urlPath === '/admin' || urlPath === '/admin/')) {
+    return fs.readFile(path.join(__dirname, 'admin.html'), (error, data) => {
+      if (error) return res.writeHead(500).end('admin.html is missing');
+      res.writeHead(200, { 'Content-Type': TYPES['.html'], 'Cache-Control': 'no-store' }).end(data);
+    });
+  }
+  if (req.method === 'GET' && urlPath === '/admin/state') return reply(200, await adminState());
+  // The developer kit's files, as downloads: /admin/kit/brief, /admin/kit/page, /admin/kit/server
+  if (req.method === 'GET' && urlPath.startsWith('/admin/kit/')) {
+    const wanted = urlPath.slice('/admin/kit/'.length);
+    const kitFile = Object.prototype.hasOwnProperty.call(KIT_FILES, wanted) ? KIT_FILES[wanted] : null;
+    if (!kitFile) return reply(404, { error: 'no such file' });
+    return fs.readFile(kitFile.file, (error, data) => {
+      if (error) return reply(404, { error: 'That file is not here.' });
+      res.writeHead(200, {
+        'Content-Type': kitFile.type, 'Content-Length': data.length, 'Cache-Control': 'no-store',
+        'Content-Disposition': `attachment; filename="${kitFile.name}"`,
+      }).end(data);
+    });
+  }
+  if (req.method !== 'POST') return reply(405, { error: 'not allowed' });
+  // Only this page sends JSON here; a form on some other web page cannot.
+  if (!String(req.headers['content-type'] || '').startsWith('application/json')) return reply(415, { error: 'JSON only' });
+
+  let body = '';
+  for await (const chunk of req) {
+    body += chunk;
+    if (body.length > CHAT_MAX_BODY) return reply(413, { error: 'too long' });
+  }
+  let asked;
+  try { asked = JSON.parse(body || '{}'); } catch { return reply(400, { error: 'not JSON' }); }
+
+  const roomName = String(asked.room || '').trim();
+  const exists = Object.prototype.hasOwnProperty.call(rooms, roomName);
+  const typed = tidy(asked.password, 100);
+  const tooShort = `Use at least ${PASSWORD_MIN} characters for the password.`;
+
+  if (urlPath === '/admin/add-room') {
+    const problem = createRoom(roomName, typed);
+    return problem ? reply(400, { error: problem }) : reply(200, {});
+  }
+  // Lets an address that was shut out for wrong passwords try again at once, and forgets its
+  // earlier lockouts (so the next one starts short again).
+  if (urlPath === '/admin/unblock') {
+    guessers.delete(String(asked.address || ''));
+    return reply(200, {});
+  }
+  // The developer's download link: makes one (a new one switches off the old), or {"off": true}
+  // switches it off.
+  if (urlPath === '/admin/kit-link') {
+    const kit = loadKit();
+    kit.shareKey = asked.off ? '' : makeLinkKey();
+    saveKit(kit);
+    return reply(200, {});
+  }
+  // A room of its own for a developer to test in, so that nobody's phone rings for it.
+  if (urlPath === '/admin/test-room') {
+    const kit = loadKit();
+    if (kit.testRoom) return reply(200, { room: kit.testRoom });
+    let name;
+    do { name = `r${crypto.randomBytes(5).toString('hex').slice(0, 8)}`; } while (roomExists(name));
+    let title = 'Test room';
+    for (let n = 2; roomCalled(title); n++) title = `Test room ${n}`;
+    const problem = createRoom(name, '', title);
+    if (problem) return reply(400, { error: problem });
+    kit.testRoom = name;
+    saveKit(kit);
+    return reply(200, { room: name });
+  }
+  if (urlPath === '/admin/rename-room') {
+    // Only the display name changes: nobody is disconnected, and links and phones go on working.
+    const problem = setTitle(roomName, asked.newName);
+    return problem ? reply(400, { error: problem }) : reply(200, {});
+  }
+  if (urlPath === '/admin/kick') {
+    if (!/^[A-Za-z0-9-]{1,80}$/.test(String(asked.id || ''))) return reply(400, { error: 'no such connection' });
+    const done = await mediaApi('POST', `/v3/webrtcsessions/kick/${asked.id}`);
+    return reply(done ? 200 : 502, done ? {} : { error: 'The media server did not do it.' });
+  }
+  if (urlPath === '/admin/clear-chat') {
+    clearChat(roomName);
+    return reply(200, {});
+  }
+  if (!exists) return reply(404, { error: 'There is no room with that name.' });
+
+  // How long a room's messages are kept: {"room", "days"}, 0 for as long as there is room.
+  if (urlPath === '/admin/keep') {
+    const days = Math.min(3650, Math.max(0, Math.round(Number(asked.days) || 0)));
+    if (days) rooms[roomName].keepDays = days; else delete rooms[roomName].keepDays;
+    saveRooms();
+    pruneOldMessages();
+    return reply(200, {});
+  }
+  // Removing a person: {"room", "by", "name"} stops that device writing to the room (it is told
+  // so when it tries); "back": true lets it in again. Whoever knows the room's password can
+  // still read it, so a password change goes with removing someone for good.
+  if (urlPath === '/admin/remove-person') {
+    const by = String(asked.by || '');
+    if (!/^[a-f0-9]{16}$/.test(by)) return reply(400, { error: 'no such device' });
+    const removed = (Array.isArray(rooms[roomName].removed) ? rooms[roomName].removed : []).filter((entry) => entry.by !== by);
+    if (!asked.back) removed.push({ by, name: tidy(asked.name, 40) });
+    if (removed.length) rooms[roomName].removed = removed; else delete rooms[roomName].removed;
+    saveRooms();
+    return reply(200, {});
+  }
+
+  if (urlPath === '/admin/delete-room') {
+    fs.rmSync(chatFile(roomName), { force: true }); // while the room's id is still known
+    fs.rmSync(filesDir(roomName), { recursive: true, force: true });
+    delete rooms[roomName];
+    saveRooms();
+    await disconnectRoom(roomName);
+    clearChat(roomName);
+    // (The room's entry stays until its emptied chat has been taken off the disk.)
+    setTimeout(() => chatRooms.delete(roomName), 1000);
+    return reply(200, {});
+  }
+  if (urlPath === '/admin/password') {
+    if (!asked.generate && typed.length < PASSWORD_MIN) return reply(400, { error: tooShort });
+    rooms[roomName].password = asked.generate ? makePassword() : typed;
+    saveRooms();
+    return reply(200, {});
+  }
+  if (urlPath === '/admin/new-link') {
+    rooms[roomName].linkKey = makeLinkKey();
+    saveRooms();
+    return reply(200, {});
+  }
+  return reply(404, { error: 'not found' });
+}
+
+function answer(req, res) {
+  const plainPath = (req.url || '').split('?')[0];
+  if (plainPath === '/admin' || plainPath.startsWith('/admin/')) {
+    return void handleAdmin(req, res, plainPath).catch(() => { if (!res.writableEnded) res.writeHead(500).end(); });
+  }
+
+  const media = MEDIA_PATH.exec(req.url || '');
+  if (media) return passToMediaServer(req, res, media[1] + (media[2] || ''));
+
+  const chat = CHAT_ROOM.exec((req.url || '').split('?')[0]);
+  if (chat) {
+    let roomName = chat[1];
+    try { roomName = decodeURIComponent(roomName); } catch { /* keep it as sent */ }
+    return handleChat(req, res, roomName, new URL(req.url, 'http://localhost').searchParams);
+  }
+
+  if (req.method !== 'GET' && req.method !== 'HEAD') {
+    res.writeHead(405).end();
+    return;
+  }
+
+  let urlPath;
+  try {
+    urlPath = decodeURIComponent(new URL(req.url, 'http://localhost').pathname);
+  } catch {
+    res.writeHead(400).end();
+    return;
+  }
+  // From outside, the page lives under /call (the https front takes that off before it gets
+  // here). The same address is answered at home too, so that one link works in both places.
+  if (urlPath === '/call') {
+    res.writeHead(302, { Location: '/call/' + (req.url.includes('?') ? req.url.slice(req.url.indexOf('?')) : '') }).end();
+    return;
+  }
+  if (urlPath.startsWith('/call/')) urlPath = urlPath.slice('/call'.length);
+  const app = APP_PATH.exec(urlPath);
+  if (app) return sendApp(req, res, app[1]);
+  // The developer's download page (see handleKit). The page itself holds nothing private: the
+  // files are only handed over for the key in the link.
+  if (urlPath === '/kit') {
+    return fs.readFile(path.join(__dirname, 'kit.html'), (error, data) => {
+      if (error) return res.writeHead(404).end();
+      res.writeHead(200, { 'Content-Type': TYPES['.html'], 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer' }).end(data);
+    });
+  }
+  if (urlPath.endsWith('/')) urlPath += 'index.html';
+
+  // Resolve inside ROOT only; anything that escapes it is refused.
+  const file = path.resolve(ROOT, '.' + urlPath);
+  if (file !== ROOT && !file.startsWith(ROOT + path.sep)) {
+    res.writeHead(403).end();
+    return;
+  }
+
+  fs.readFile(file, (error, data) => {
+    if (error) {
+      res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' }).end('Not found');
+      return;
+    }
+    res.writeHead(200, {
+      'Content-Type': TYPES[path.extname(file).toLowerCase()] || 'application/octet-stream',
+      'Cache-Control': 'no-store',
+    });
+    res.end(req.method === 'HEAD' ? undefined : data);
+  });
+}
+
+http.createServer(answer).listen(PORT, '0.0.0.0', () => {
+  console.log(`Viewer: http://localhost:${PORT}/?room=x6`);
+});
+
+// Also on the ordinary web port, so that on the home network the admin page is simply
+// http://home/admin with no number after it. The router does not pass this port in from outside.
+// If another program has the port, keep trying quietly until it is free.
+const PLAIN_PORT = 80;
+function listenOnPlainPort() {
+  const plain = http.createServer(answer);
+  plain.on('error', () => setTimeout(listenOnPlainPort, 15000));
+  plain.listen(PLAIN_PORT, '0.0.0.0', () => console.log(`Admin: http://home/admin (port ${PLAIN_PORT})`));
+}
+if (PORT !== PLAIN_PORT) listenOnPlainPort();

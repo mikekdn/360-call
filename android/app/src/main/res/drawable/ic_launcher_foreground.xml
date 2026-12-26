@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- "Stick cam": the camera body with an orbit ring around it.
+     Drawn on a 108 grid and scaled to 62% so it stays inside the adaptive-icon safe zone. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <group
+        android:pivotX="54"
+        android:pivotY="54"
+        android:scaleX="0.62"
+        android:scaleY="0.62">
+        <!-- back half of the orbit ring -->
+        <path
+            android:pathData="M18,60 A36,11 0 0 1 90,60"
+            android:strokeColor="#BA7517"
+            android:strokeWidth="4" />
+        <!-- camera body -->
+        <path
+            android:fillColor="#412402"
+            android:pathData="M54,16 a12,12 0 0 1 12,12 v52 a12,12 0 0 1 -24,0 v-52 a12,12 0 0 1 12,-12 z" />
+        <!-- lens -->
+        <path
+            android:fillColor="#FAC775"
+            android:pathData="M46,36 a8,8 0 1 0 16,0 a8,8 0 1 0 -16,0 z" />
+        <path
+            android:fillColor="#412402"
+            android:pathData="M50.5,36 a3.5,3.5 0 1 0 7,0 a3.5,3.5 0 1 0 -7,0 z" />
+        <!-- front half of the orbit ring -->
+        <path
+            android:pathData="M18,60 A36,11 0 0 0 90,60"
+            android:strokeColor="#BA7517"
+            android:strokeLineCap="round"
+            android:strokeWidth="4" />
+    </group>
+</vector>

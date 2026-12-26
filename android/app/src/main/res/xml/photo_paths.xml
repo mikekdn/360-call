@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Where the phone's camera app may write a quick photo for the chat (see ChatFiles.newPhoto). -->
+<paths>
+    <cache-path name="photos" path="photos/" />
+    <!-- A downloaded update, handed to Android's installer (see MainActivity.installUpdate). -->
+    <cache-path name="update" path="update/" />
+</paths>

@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.X6Call" parent="Theme.Material3.DayNight.NoActionBar" />
+
+    <!-- The call screen is always dark, like the picture it frames. -->
+    <style name="Theme.X6Call.CallScreen" parent="Theme.Material3.Dark.NoActionBar">
+        <item name="android:statusBarColor">#000000</item>
+        <item name="android:navigationBarColor">#000000</item>
+        <item name="android:windowLightStatusBar">false</item>
+    </style>
+
+    <!-- A box to type in on the settings card. -->
+    <style name="SettingsField">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">48dp</item>
+        <item name="android:layout_marginBottom">10dp</item>
+        <item name="android:background">@drawable/settings_field</item>
+        <item name="android:paddingStart">18dp</item>
+        <item name="android:paddingEnd">18dp</item>
+        <item name="android:textColor">#FFFFFF</item>
+        <item name="android:textColorHint">#99FFFFFF</item>
+        <item name="android:textSize">16sp</item>
+    </style>
+</resources>

@@ -1,0 +1,45 @@
+# Secrets and private data: never commit these.
+server/rooms.json
+server/dev-kit.json
+server/caddy/duckdns-token.txt
+server/caddy/data/
+server/chats/
+server/logs/
+auto.key
+auto.crt
+*.key
+*.pem
+*.jks
+*.keystore
+*.p12
+
+# Insta360's repository login lives in this file; see android/settings.gradle.kts.example
+android/settings.gradle.kts
+
+# Insta360's own demo project and SDK downloads: get them from Insta360.
+AndroidSDKDemo/
+*SDK*.zip
+
+# Downloaded programs and built files.
+server/app/
+server/caddy/caddy.exe
+server/caddy/LICENSE
+server/caddy/README.md
+server/mediamtx/*
+!server/mediamtx/mediamtx.yml.example
+
+# This installation's own address is in these; each has a ".example" beside it to copy.
+server/caddy/Caddyfile
+.claude/launch.json
+*.apk
+
+# Build output and local settings.
+android/.gradle/
+android/.kotlin/
+android/build/
+android/app/build/
+android/local.properties
+.idea/
+*.iml
+.DS_Store
+node_modules/

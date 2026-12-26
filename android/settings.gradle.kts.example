@@ -1,0 +1,44 @@
+// Copy this file to settings.gradle.kts and fill in the two values marked below.
+// settings.gradle.kts itself is not in the repository, because it holds a login.
+pluginManagement {
+    repositories {
+        google {
+            content {
+                includeGroupByRegex("com\\.android.*")
+                includeGroupByRegex("com\\.google.*")
+                includeGroupByRegex("androidx.*")
+            }
+        }
+        mavenCentral()
+        gradlePluginPortal()
+    }
+}
+dependencyResolutionManagement {
+    repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
+    repositories {
+        google()
+        mavenCentral()
+        mavenLocal()
+        maven { url = uri("https://maven.aliyun.com/repository/public/") }
+        maven { url = uri("https://jitpack.io") }
+
+        // Insta360's SDK repository. The username and password are the ones in the
+        // settings.gradle.kts of the demo project inside Insta360's Android SDK download
+        // (apply for the SDK at https://www.insta360.com/sdk/apply).
+        maven {
+            url = uri("https://androidsdk.insta360.com/repository/maven-public/")
+            credentials {
+                username = "FILL_IN"
+                password = "FILL_IN"
+            }
+        }
+    }
+}
+
+rootProject.name = "X6Call"
+include(":app")
+
+val localSdkSettings = File(rootDir, "local-sdk.settings.gradle.kts")
+if (localSdkSettings.exists()) {
+    apply(from = localSdkSettings)
+}

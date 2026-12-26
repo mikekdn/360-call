@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<network-security-config>
+    <!-- Plain HTTP is allowed for now because the media server runs on the local network without a
+         certificate, and the SDK talks to the camera over plain HTTP (127.0.0.1 over USB,
+         192.168.42.1 over Wi-Fi). Once the server is hosted with HTTPS, set this back to false and
+         list only the two camera addresses in a domain-config. -->
+    <base-config cleartextTrafficPermitted="true" />
+</network-security-config>

@@ -1,0 +1,47 @@
+# A template: copy it to "Caddyfile" beside it and put your own address in place of
+# your-name.duckdns.org (the copy is not kept in the repository).
+#
+# Gives the call one https address that works from outside the home network:
+#   https://your-name.duckdns.org/call/?room=<room>     the page friends open
+# Everything that arrives is handed to the page server (serve-viewer.js, port 8080), which serves
+# the page and the chat itself and passes call setup on to the media server.
+#
+# Run with:  caddy.exe run --config Caddyfile
+# The router forwards TCP port 443 to this PC. Port 80 is not used (Windows has it).
+# caddy.exe here is the build from caddyserver.com that includes the DuckDNS add-on
+# (github.com/caddy-dns/duckdns); the plain build cannot read this file.
+#
+# The same name is used in ../mediamtx/mediamtx.yml (webrtcAdditionalHosts) and in the app
+# (which reads it from this file when it is built: see android/app/build.gradle.kts).
+{
+	admin off
+	auto_https disable_redirects
+	# Where the https certificate is kept. A full path, so it is the same however Caddy is started.
+	storage file_system C:/Users/mike/git/x6-360-call/server/caddy/data
+}
+
+your-name.duckdns.org {
+	# The certificate is obtained by proving ownership of the name through DuckDNS, so nothing has
+	# to reach this PC from abroad (the router blocks most countries). The DuckDNS token is read
+	# from duckdns-token.txt beside this file: one line, the token only. Keep that file private.
+	tls {
+		dns duckdns {file.C:/Users/mike/git/x6-360-call/server/caddy/duckdns-token.txt}
+	}
+
+	# The page lives under /call. Chat (/chat/...) and call setup (/media/...) stay at the top,
+	# where the page and the phone app both look for them.
+	redir /call /call/
+	handle_path /call/* {
+		reverse_proxy 127.0.0.1:8080
+	}
+	handle /chat/* {
+		reverse_proxy 127.0.0.1:8080
+	}
+	handle /media/* {
+		reverse_proxy 127.0.0.1:8080
+	}
+	# Anything else at this name is not part of the call.
+	handle {
+		respond 404
+	}
+}

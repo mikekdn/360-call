@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The list that drops down from the picture-size chooser on the settings card. -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
+    <solid android:color="#FF232B66" />
+    <corners android:radius="18dp" />
+</shape>
