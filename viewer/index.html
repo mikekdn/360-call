@@ -64,7 +64,7 @@
   #chatName { flex: 1; min-width: 0; }
   #chatWho #rename { max-width: 70%; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   #chatWho #rename:disabled { background: none; padding-left: 4px; opacity: .8; cursor: default; }
-  #chatWho #chatClose { width: 32px; height: 32px; padding: 0; display: flex; align-items: center; justify-content: center; flex: none; }
+  #chatWho #chatClose { width: 32px; height: 32px; padding: 0; border-radius: 50%; background: rgba(255, 255, 255, .07); display: flex; align-items: center; justify-content: center; flex: none; }
   /* Messages are rounded bubbles: your own on the right in blue, other people's on the left in grey
      under their name. Lines the page wrote itself, such as a change of name, are small text in the middle. */
   /* The chat's scrollbar: just a thin see-through bar, with no track behind it and no arrow
@@ -165,9 +165,12 @@
     color: rgba(255, 255, 255, .6); }
   #chatLog p.gone.mine, #chatLog p.reacts.mine { align-self: flex-end; }
   #chatLog p.who { margin: 6px 0 0 14px; font-size: 12px; opacity: .7; }
+  #chatLog p[hidden] { display: none; }
   #chatLog p.info { align-self: center; margin: 6px 0; font-size: 13px; opacity: .7; text-align: center; }
   #chatLog:empty::before { content: 'No messages yet.'; margin: auto; opacity: .6; }
   #chatForm { display: flex; gap: 8px; margin-top: 6px; }
+  /* The buttons beside the message box are round, as in the phone app's chat. */
+  #chatForm > button { flex: none; width: 42px; height: 42px; padding: 0; border-radius: 50%; }
   /* In a call the chat is a narrow panel, so attach, camera and voice are put away behind an
      arrow, which leaves the row to the message field; a tap on the arrow brings them out. */
   #chatMore { display: none; }
@@ -485,11 +488,11 @@
 <!-- Shown while the connection is too poor for video and only sound is being taken. -->
 <div id="soundOnlyNote" hidden><span>Poor connection: sound only</span><button id="soundOnlyTry" type="button">Try video</button></div>
 <div id="corner">
+  <!-- In a call, in this order: back to the chat, share the room, the gear's menu. -->
+  <button id="callBack" class="round" hidden></button>
+  <button id="share" class="round"></button>
   <button id="lock" class="round" hidden></button>
   <button id="lowPower" class="round" hidden></button>
-  <button id="callBack" class="round" hidden></button>
-  <button id="chatBtn" class="round"></button>
-  <button id="share" class="round"></button>
   <button id="roomsBack" class="round"></button>
   <button id="roomName" type="button" aria-label="This room: who is in the call, and sharing"></button>
   <button id="getAppCall" class="round" hidden></button>
@@ -506,6 +509,7 @@
   <button id="sound" class="round" hidden></button>
   <button id="flip" class="round" hidden></button>
   <button id="reset" class="round" hidden></button>
+  <button id="chatBtn" class="round"></button>
   <button id="endCall" class="round" hidden></button>
 </div>
 <div id="recMark" hidden>● Recording</div>
@@ -960,7 +964,7 @@ function draw() {
   const looking = lookingAt();
   gl.uniform1f(uniforms.yaw, looking.yaw);
   gl.uniform1f(uniforms.pitch, looking.pitch);
-  gl.uniform1f(uniforms.tanHalfFov, Math.tan((view.fov * Math.PI / 180) / 2));
+  gl.uniform1f(uniforms.tanHalfFov, Math.tan((Math.min(MAX_FOV, view.fov * (1 + PAN_ZOOM_BY * shared.zoom)) * Math.PI / 180) / 2));
   gl.uniform1f(uniforms.aspect, w / h);
   gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
   // A snapshot is taken here, straight after drawing, while the picture is still in the canvas.
@@ -1054,6 +1058,8 @@ const shared = {
   version: 0,
   holder: null,        // { id, name, kept } of whoever turns the view, or null
   yaw: 0, pitch: 0,    // the room's direction, as last heard
+  travelled: 0, zoom: 0, // how far the pan under way has come (radians), and how far zoomed out for it (0 to 1)
+  changedAt: 0, arriveAt: 0, drawnAt: 0, // when it last changed, when this screen is to have glided there, when it last moved
   heard: false,
   turnedByMe: false,   // a swipe here has yet to be sent
   sent: '',            // the direction last sent
@@ -1063,6 +1069,11 @@ const shared = {
   mineUntil: 0,
   claimingUntil: 0,
 };
+const GLIDE_MIN_MS = 120, GLIDE_MAX_MS = 500; // how long gliding to a newly heard direction takes
+const PAN_ZOOM_FROM = 0.2, PAN_ZOOM_OVER = 0.3; // radians: a pan zooms out once it has come this far, fully after this much more
+const PAN_ZOOM_BY = 0.4;      // zoomed out, the view is this much wider
+const PAN_ZOOM_EASE_MS = 350; // how gently it zooms out and back in
+const PAN_OVER_MS = 600;      // no new direction for this long: the pan is over
 const SHARP_SUFFIX = '-v1'; // the sharp picture's place on the media server; must match the app
 const someoneElseSteers = () => Boolean(shared.holder && shared.holder.id !== viewerId);
 // True from this viewer's own turn until the relay has had time to say so itself.
@@ -1071,18 +1082,42 @@ let looksUrl = ''; // set once the room is known; empty in test mode
 
 /** While someone else turns the view, this screen glides after them. */
 function followSharedView() {
-  if (!shared.heard || iSteer() || shared.turnedByMe || (pointers.size > 0 && !someoneElseSteers())) return;
+  const now = performance.now();
+  const frame = Math.min(100, Math.max(1, now - (shared.drawnAt || now)));
+  shared.drawnAt = now;
+  const following = shared.heard && !iSteer() && !shared.turnedByMe && !(pointers.size > 0 && !someoneElseSteers());
+  // A long pan made by someone else is watched from a little further back: the picture zooms
+  // out as the pan gets going and back in once it has arrived, both gently. (Short turns that
+  // only keep up with something are left as they are. This screen's own zoom is not touched.)
+  if (!following || now - shared.changedAt > PAN_OVER_MS) shared.travelled = 0;
+  const wanted = following ? clamp((shared.travelled - PAN_ZOOM_FROM) / PAN_ZOOM_OVER, 0, 1) : 0;
+  shared.zoom += (wanted - shared.zoom) * (1 - Math.exp(-frame / PAN_ZOOM_EASE_MS));
+  if (!following) return;
   // The short way round, so a direction just past "behind" does not spin the long way.
   let turn = (shared.yaw - view.yaw) % (2 * Math.PI);
   if (turn > Math.PI) turn -= 2 * Math.PI;
   if (turn < -Math.PI) turn += 2 * Math.PI;
-  view.yaw += Math.abs(turn) < 0.0005 ? turn : turn * 0.2;
-  view.pitch += (shared.pitch - view.pitch) * 0.2;
+  // The direction arrives in steps, a fraction of a second apart. Each step is spread evenly
+  // over the time until the next one is due, so a pan is seen as one steady movement and not as
+  // a run of lunges.
+  const left = shared.arriveAt - now;
+  const part = left <= frame ? 1 : frame / left;
+  const rise = shared.pitch - view.pitch;
+  view.yaw += turn * part;
+  view.pitch += rise * part;
+  shared.travelled += Math.hypot(turn, rise) * part;
 }
 
 function hearLooks(state) {
   if (!state || typeof state.version !== 'number') return;
   const was = shared.holder;
+  if (state.yaw !== shared.yaw || state.pitch !== shared.pitch) {
+    // How long this step may take: about as long as the last one took to come (see followSharedView).
+    const now = performance.now();
+    const gap = Math.min(GLIDE_MAX_MS, Math.max(GLIDE_MIN_MS, (now - (shared.changedAt || 0)) * 1.15));
+    shared.changedAt = now;
+    shared.arriveAt = now + gap;
+  }
   Object.assign(shared, { version: state.version, holder: state.holder || null, yaw: state.yaw, pitch: state.pitch, heard: true });
   // Someone else took the controls with their motion button: this phone stops steering.
   // The phone with the 360 camera can also lock the view, which nobody can take from it.
@@ -1458,6 +1493,7 @@ soundBtn.addEventListener('click', () => {
   video.muted = !video.muted;
   places.forEach((place) => { if (place.el) place.el.muted = video.muted; });
   paint(soundBtn, video.muted ? 'soundOff' : 'sound', video.muted ? 'Turn sound on' : 'Turn sound off', video.muted);
+  showGear();
   video.play().catch(() => {});
 });
 
@@ -2267,6 +2303,33 @@ document.addEventListener('pointerdown', (e) => {
 // The messages on show, by id: for a message's menu, and for redrawing one that has changed.
 const chatShown = new Map();
 
+/**
+ * "Ben joined the room", "Ben left the room", "Ben is back in the room": with no times shown
+ * beside them, only each person's latest one says anything, so the earlier ones are hidden.
+ */
+// The same goes for the other small notices: a person's name changes ("Ben is now called Benny",
+// followed through, so that Benny's later notices count as Ben's), starting and stopping a
+// recording, and any notice that says the same again.
+function tidyComings() {
+  const lines = [...chatLog.querySelectorAll('p[data-coming]')];
+  const first = new Map(); // a name -> the name that person first had here
+  const who = (name) => first.get(name) || name;
+  const kinds = lines.map((line) => {
+    const text = line.dataset.coming;
+    let said = /^(.+) (joined the room|left the room|is back in the room)$/.exec(text);
+    if (said) return `come ${who(said[1])}`;
+    said = /^(.+) is now called (.+)$/.exec(text);
+    if (said) { first.set(said[2], who(said[1])); return `name ${who(said[1])}`; }
+    said = /^(.+) (started recording the call|stopped recording)$/.exec(text);
+    if (said) return `record ${who(said[1])}`;
+    return `same ${text}`;
+  });
+  const latest = new Set();
+  for (let i = lines.length - 1; i >= 0; i--) {
+    lines[i].hidden = latest.has(kinds[i]);
+    latest.add(kinds[i]);
+  }
+}
 /** Draws a message into its line, and its reactions under it. Also redraws one that has changed. */
 function paintChatLine(line, message) {
   chatShown.set(String(message.id), message);
@@ -2277,6 +2340,8 @@ function paintChatLine(line, message) {
   line.onclick = null;
   line.style.fontSize = '';
   line.removeAttribute('aria-label');
+  // (Every small notice is marked with its words, for tidyComings.)
+  if (message.kind === 'info' && message.text && !message.deleted) line.dataset.coming = message.text; else delete line.dataset.coming;
   if (message.deleted) {
     line.textContent = mine ? 'You deleted a message' : `${message.name} deleted a message`;
   } else if (like) {
@@ -3402,6 +3467,7 @@ async function loadOlderChat() {
     const heightBefore = chatLog.scrollHeight;
     const placeBefore = chatLog.scrollTop;
     chatLog.prepend(built);
+    tidyComings();
     chatLog.scrollTop = placeBefore + (chatLog.scrollHeight - heightBefore);
     firstChatId = batch[0].id;
   }
@@ -3441,6 +3507,7 @@ function addChatLine(message, old) {
   line.dataset.id = message.id;
   chatInto.append(line);
   paintChatLine(line, message);
+  if (line.dataset.coming) tidyComings();
   lastChatName = info ? null : message.name;
   if (chatInto !== chatLog) return; // older messages being put in above: no scrolling, no ping
   if (!old && message.kind === 'ring' && !(message.by ? message.by === myBy : message.name === myName)) incomingRing(message);
@@ -3546,6 +3613,10 @@ document.getElementById('chatMore').addEventListener('click', (e) => {
   e.currentTarget.setAttribute('aria-expanded', String(open));
   e.currentTarget.setAttribute('aria-label', open ? 'Hide attach, camera and voice message' : 'Show attach, camera and voice message');
 });
+// A tap in the message box puts them away again by itself: the box is wanted now, at its full width.
+for (const happening of ['pointerdown', 'focus']) {
+  chatInput.addEventListener(happening, () => { if (chatInput.form.classList.contains('more')) document.getElementById('chatMore').click(); });
+}
 document.getElementById('chatAttach').addEventListener('click', () => chatFile.click());
 // The chat's camera button opens a camera of the chat's own: a tap on its round button takes a
 // photo, holding it records a video for as long as it is held (30 seconds at most) while a blue
@@ -3983,7 +4054,10 @@ function beginCall(share) {
   document.getElementById('roomsAsk').hidden = true;
   showChat(false);
   setStatus(`Joining room "${room}"…`);
-  soundBtn.hidden = talkBtn.hidden = cameraBtn.hidden = document.getElementById('endCall').hidden = false;
+  // (The sound switch is in the gear's menu; its own button stays out of sight.)
+  talkBtn.hidden = cameraBtn.hidden = document.getElementById('endCall').hidden = false;
+  document.getElementById('lock').hidden = false;
+  showGear();
   connect();
   for (let number = 1; number <= PLACES; number++) watchPlace(number);
   followWho();
@@ -4023,16 +4097,24 @@ endBtn.addEventListener('click', () => {
 // the app itself shows how to unlock, with the volume buttons.
 // Also inside the phone app: low-power mode, for a phone left sending for hours (a baby monitor).
 // The app darkens the screen; here the pictures are taken off the page so nothing draws them.
-// Both are behind one gear button, which opens a small menu.
-if (window.X6App && (window.X6App.lock || window.X6App.lowPower)) {
+// Both are behind one gear button, which opens a small menu. In a call the menu also has the
+// switch for the call's sound, in a browser too; the gear is white while the sound is off.
+function showGear() {
   const gearBtn = document.getElementById('lock');
-  paint(gearBtn, 'gear', 'Settings: lock the screen, low-power mode');
-  gearBtn.hidden = false;
+  const off = inCall && video.muted;
+  paint(gearBtn, 'gear', off ? 'Settings. The sound is off.' : 'Settings', off);
+}
+{
+  const gearBtn = document.getElementById('lock');
+  const app = window.X6App || {};
+  showGear();
+  if (app.lock || app.lowPower) gearBtn.hidden = false;
   gearBtn.addEventListener('click', () => showCard({
     title: 'Settings',
     buttons: [
-      ...(window.X6App.lock ? [{ label: 'Lock the screen', act: () => { closeCard(); window.X6App.lock(); } }] : []),
-      ...(window.X6App.lowPower ? [{ label: 'Low-power mode', act: () => { closeCard(); window.X6App.lowPower(); } }] : []),
+      ...(inCall ? [{ label: video.muted ? 'Turn sound on' : 'Turn sound off', act: () => { closeCard(); soundBtn.click(); } }] : []),
+      ...(app.lock ? [{ label: 'Lock the screen', act: () => { closeCard(); app.lock(); } }] : []),
+      ...(app.lowPower ? [{ label: 'Low-power mode', act: () => { closeCard(); app.lowPower(); } }] : []),
     ],
   }));
 }

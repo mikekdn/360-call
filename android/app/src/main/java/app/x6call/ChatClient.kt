@@ -54,7 +54,12 @@ class ChatClient(private val roomUrl: () -> String?) {
         val bursts: List<Burst> = emptyList(),
         /** True when [typing] and [seen] already leave out this phone itself (the server said which device each is). */
         val typingByDevice: Boolean = false,
+        /** A phone sharing its screen from the app, if one is. */
+        val screen: Screen? = null,
     )
+
+    /** A shared screen: who shares it ([by] is their device's mark), from which place, who asks to control it and who may. */
+    class Screen(val name: String, val place: Int, val by: String, val asking: String?, val controller: String?)
 
     /** This phone's public mark: what the server makes of [deviceKey] (the start of its SHA-256). */
     private fun ownMark(): String = if (deviceKey.length !in 16..200) "" else
@@ -265,6 +270,13 @@ class ChatClient(private val roomUrl: () -> String?) {
                         List(bursts?.length() ?: 0) { bursts!!.getJSONObject(it).let { b -> Burst(b.optLong("id"), b.optString("name"), b.optString("emoji")) } }
                     },
                     writing != null && read != null,
+                    answer.optJSONObject("screen")?.let { s ->
+                        Screen(
+                            s.optString("name"), s.optInt("place"), s.optString("by"),
+                            if (s.isNull("asking")) null else s.optString("asking"),
+                            if (s.isNull("controller")) null else s.optString("controller"),
+                        )
+                    },
                 ),
             )
         } finally {

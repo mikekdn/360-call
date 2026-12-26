@@ -52,6 +52,20 @@ class WhipPublisher(context: Context, private val log: (String) -> Unit) {
     /** Frames drawn onto the input surface so far; shows whether the camera side is feeding it. */
     val framesReceived: Int get() = frameCount.get()
 
+    /** While true, the other people in the call are not played on this phone. */
+    var soundOff = false
+        set(value) {
+            field = value
+            listeners.toList().forEach { listener -> runCatching { hush(listener.peer) } }
+        }
+
+    /** Turns the sound that arrives over [pc] on or off, as [soundOff] says. */
+    private fun hush(pc: PeerConnection?) {
+        pc?.transceivers?.forEach { link ->
+            if (link.mediaType == MediaStreamTrack.MediaType.MEDIA_TYPE_AUDIO) link.receiver?.track()?.setEnabled(!soundOff)
+        }
+    }
+
     /** While true, viewers hear silence from this phone. Can be set before or during a call. */
     var microphoneMuted = false
         set(value) {
@@ -371,6 +385,7 @@ class WhipPublisher(context: Context, private val log: (String) -> Unit) {
                 // A picture arrives only if the person shares their camera.
                 val receiveOnly = RtpTransceiver.RtpTransceiverInit(RtpTransceiver.RtpTransceiverDirection.RECV_ONLY)
                 pc.addTransceiver(MediaStreamTrack.MediaType.MEDIA_TYPE_AUDIO, receiveOnly)
+                hush(pc)
                 val videoIn = if (onlySound) null else pc.addTransceiver(MediaStreamTrack.MediaType.MEDIA_TYPE_VIDEO, receiveOnly)
                 (videoIn?.receiver?.track() as? VideoTrack)?.addSink { frame ->
                     // A last frame can still arrive while this link is being closed; it must not

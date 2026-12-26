@@ -1307,6 +1307,7 @@ class MainActivity : AppCompatActivity() {
         viewYaw -= dx * radiansPerPixel
         viewPitch = (viewPitch + dy * radiansPerPixel).coerceIn(-1.4, 1.4)
         selfFeed.look(viewYaw, viewPitch, atOnce = true)
+        sharpView?.aim(viewYaw, viewPitch)
         askedYaw = viewYaw
         askedPitch = viewPitch
         turnedByHandAt = android.os.SystemClock.elapsedRealtime()
@@ -1455,6 +1456,7 @@ class MainActivity : AppCompatActivity() {
                 viewYaw += turn * step
                 viewPitch += rise * step
                 selfFeed.look(viewYaw, viewPitch, atOnce = false) // the picture smooths the steps out
+                sharpView?.aim(viewYaw, viewPitch)
                 askedYaw = viewYaw
                 askedPitch = viewPitch
                 tellLook.trySend(Unit)
@@ -1519,6 +1521,7 @@ class MainActivity : AppCompatActivity() {
                     viewYaw = spot.optDouble("yaw", viewYaw)
                     viewPitch = spot.optDouble("pitch", viewPitch)
                     selfFeed.look(viewYaw, viewPitch, atOnce = false)
+                    sharpView?.aim(viewYaw, viewPitch)
                     askedYaw = viewYaw
                     askedPitch = viewPitch
                     tellLook.trySend(Unit)
@@ -1572,7 +1575,38 @@ class MainActivity : AppCompatActivity() {
                 emptyList(),
                 listOf(lock) + go + (if (heard == null) emptyList() else listOf(save)) + (if (spots.isEmpty()) emptyList() else listOf(remove)) + follow +
                     ("Lock the screen" to { box: AppDialog -> box.dialog.dismiss(); inputLock.lock() }) +
-                    ("Low-power mode" to { box: AppDialog -> box.dialog.dismiss(); lowPower.enter() }),
+                    ("Low-power mode" to { box: AppDialog -> box.dialog.dismiss(); lowPower.enter() }) +
+                    ((if (soundOff) "Turn sound on" else "Turn sound off") to { box: AppDialog ->
+                        box.dialog.dismiss()
+                        soundOff = !soundOff
+                        publisher?.soundOff = soundOff
+                        log(if (soundOff) "Sound off: the others are not played on this phone" else "Sound on")
+                    }) +
+                    ((if (screenPlace != 0 || ScreenShareService.running) "Stop sharing your screen" else "Share your screen") to { box: AppDialog ->
+                        box.dialog.dismiss()
+                        shareScreen()
+                    }) +
+                    // Once the screen is shared: whether others may be allowed to tap on this phone,
+                    // a switch in the phone's Accessibility settings, which only its owner can flip.
+                    if (screenPlace == 0 && !ScreenShareService.running) emptyList() else listOf((if (RemoteControlService.running != null) "Remote control   ✓" else "Remote control") to { box: AppDialog ->
+                        box.dialog.dismiss()
+                        appDialog(
+                            "Remote control",
+                            (if (RemoteControlService.running != null) "It is switched on. " else "It is switched off. ") +
+                                "While you share your screen, someone in the call can ask to control this phone, and you allow them or not. " +
+                                "The switch is \"360 Call remote control\" in the phone's Accessibility settings.",
+                            emptyList(),
+                            listOf(
+                                "Close" to { ask: AppDialog -> ask.dialog.dismiss() },
+                                "Open settings" to { ask: AppDialog ->
+                                    ask.dialog.dismiss()
+                                    runCatching { startActivity(Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
+                                    Unit
+                                },
+                            ),
+                        )
+                        Unit
+                    }),
                 stacked = true,
             )
         }
@@ -1615,12 +1649,10 @@ class MainActivity : AppCompatActivity() {
                     connection.doOutput = true
                     connection.setRequestProperty("Content-Type", "application/json")
                     CallKey.sign(connection)
-                    try {
-                        connection.outputStream.use { it.write(body.toString().toByteArray()) }
-                        org.json.JSONObject(connection.inputStream.bufferedReader().readText())
-                    } finally {
-                        connection.disconnect()
-                    }
+                    // (Read to the end and closed, not disconnected: the next post, a moment
+                    // later during a pan, then goes over the same connection and arrives sooner.)
+                    connection.outputStream.use { it.write(body.toString().toByteArray()) }
+                    org.json.JSONObject(connection.inputStream.bufferedReader().use { it.readText() })
                 }.getOrNull()
             }
             // Unless this phone has just asked for somewhere new, the marker follows the server.
@@ -1880,6 +1912,9 @@ class MainActivity : AppCompatActivity() {
     private var linkDownJob: Job? = null
     /** The sharp picture of the part being looked at is going out (see [SharpView]). */
     private var sharpSending = false
+
+    /** The call's sharp picture, told at once where this phone turns the view (see SharpView.aim). */
+    private var sharpView: SharpView? = null
     /** The current link to the media server has failed outright. */
     private var linkFailed = false
     private var microphoneAsked = false
@@ -1889,6 +1924,9 @@ class MainActivity : AppCompatActivity() {
     // Everyone starts muted with the camera off, and turns on what they want to share.
     private var microphoneMuted = true
     private var videoPaused = true
+
+    /** "Turn sound off" in the 360 menu: the others are not played here. Each call starts with sound. */
+    private var soundOff = false
 
     // region lifecycle
 
@@ -2179,9 +2217,15 @@ class MainActivity : AppCompatActivity() {
             chatMore.rotation = if (open) 180f else 0f
             chatMore.contentDescription = getString(if (open) R.string.chat_less else R.string.chat_more)
         }
+        // A tap in the message box puts them away again by itself: the box is wanted now, at its full width.
+        @android.annotation.SuppressLint("ClickableViewAccessibility")
+        fun foldChatExtras() { if (findViewById<View>(R.id.chatAttach).visibility == View.VISIBLE) chatMore.performClick() }
+        chatInput.setOnTouchListener { _, event -> if (event.action == android.view.MotionEvent.ACTION_DOWN) foldChatExtras(); false }
+        chatInput.setOnFocusChangeListener { _, focused -> if (focused) foldChatExtras() }
         for (id in intArrayOf(R.id.chatClose, R.id.chatMore, R.id.chatSend, R.id.chatAttach, R.id.chatCamera, R.id.chatVoice)) {
             findViewById<ImageButton>(id).apply {
-                backgroundTintList = ColorStateList.valueOf(COLOR_CONTROL)
+                // (The close button sits over the messages, so it is fainter than the rest.)
+                backgroundTintList = ColorStateList.valueOf(if (id == R.id.chatClose) Color.argb(0x1F, 0xFF, 0xFF, 0xFF) else COLOR_CONTROL)
                 imageTintList = ColorStateList.valueOf(Color.WHITE)
             }
         }
@@ -2754,6 +2798,41 @@ class MainActivity : AppCompatActivity() {
         }
         addToChat(messageView(message), android.widget.LinearLayout.LayoutParams(android.widget.LinearLayout.LayoutParams.MATCH_PARENT, wrap))
         lastChatName = if (message.info) null else message.name
+        if (message.info && !message.deleted && message.text.isNotEmpty()) {
+            noticeWords[message.id] = message.text
+            tidyComings()
+        }
+    }
+
+    // "Ben joined the room", "Ben left the room", "Ben is back in the room": with no times shown
+    // beside them, only each person's latest one says anything, so the earlier ones are hidden.
+    // The same goes for the other small notices: a person's name changes ("Ben is now called
+    // Benny", followed through, so that Benny's later notices count as Ben's), and any notice
+    // that says the same again.
+    private val noticeWords = HashMap<Long, String>() // the id of each small notice -> its words
+
+    private fun tidyComings() {
+        val lines = (0 until chatMessages.childCount).map { chatMessages.getChildAt(it) }.filter { noticeWords.containsKey(it.tag as? Long) }
+        val first = HashMap<String, String>() // a name -> the name that person first had here
+        fun who(name: String) = first[name] ?: name
+        val kinds = lines.map { line ->
+            val text = noticeWords.getValue(line.tag as Long)
+            val coming = COMINGS.firstOrNull { text.endsWith(" $it") }
+            val recording = RECORDINGS.firstOrNull { text.endsWith(" $it") }
+            val renamed = text.indexOf(RENAMED)
+            when {
+                coming != null -> "come " + who(text.removeSuffix(" $coming"))
+                renamed > 0 -> {
+                    val before = who(text.substring(0, renamed))
+                    first[text.substring(renamed + RENAMED.length)] = before
+                    "name $before"
+                }
+                recording != null -> "record " + who(text.removeSuffix(" $recording"))
+                else -> "same $text"
+            }
+        }
+        val latest = HashSet<String>()
+        for (index in lines.indices.reversed()) lines[index].visibility = if (latest.add(kinds[index])) View.VISIBLE else View.GONE
     }
 
     // Scrolling back. A room opens with its latest messages; nearing the top of them fetches the
@@ -3284,7 +3363,85 @@ class MainActivity : AppCompatActivity() {
         )
     }
 
+    // Sharing this phone's screen into the call, from the room's menu while in a call. The screen
+    // goes out by ScreenShareService to a free place of the call, beside this phone's own picture
+    // (that place is then not watched here, or the phone would show its own screen). Someone in
+    // the call may ask to control the phone; its owner allows that one person, here.
+
+    /** The place (1..PLACES) this phone's screen is going out to; 0 while it is not shared. */
+    private var screenPlace = 0
+    private var controlAskShownFor: String? = null
+
+    private val askForScreen = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        val place = screenPlace
+        val grant = result.data
+        if (place == 0) return@registerForActivityResult
+        if (result.resultCode != RESULT_OK || grant == null || phase != Phase.IN_CALL) {
+            screenPlace = 0
+            arrangeFeeds()
+            return@registerForActivityResult
+        }
+        val server = serverInput.text.toString().trim()
+        val room = roomInput.text.toString().trim()
+        ScreenShareService.onStopped = { runOnUiThread { screenPlace = 0; controlAskShownFor = null; if (!isDestroyed) arrangeFeeds() } }
+        ScreenShareService.start(
+            this, result.resultCode, grant,
+            "${CallAddress.media(server)}/$room$PLACE_SUFFIX$place/whip", "${CallAddress.site(server)}/chat/$room", myName, place,
+        )
+        showNote("Sharing your screen. Stop it from the room's menu or the notification.")
+    }
+
+    /** "Share your screen" / "Stop sharing your screen", in the room's menu during a call. */
+    private fun shareScreen() {
+        if (screenPlace != 0 || ScreenShareService.running) { ScreenShareService.stop(this); return }
+        val free = remotePresent.indexOfFirst { !it }
+        if (free < 0) return showNote("The call is full: $PLACES people are already talking or sharing.")
+        screenPlace = free + 1
+        askForScreen.launch(getSystemService(android.media.projection.MediaProjectionManager::class.java).createScreenCaptureIntent())
+    }
+
+    /** On the phone that shares its screen: someone asks to control it. */
+    private fun onScreenState(screen: ChatClient.Screen?) {
+        val asking = screen?.asking
+        if (screen == null || asking == null || screen.by != Device.by(this)) { if (asking == null) controlAskShownFor = null; return }
+        if (controlAskShownFor == asking) return
+        controlAskShownFor = asking
+        val room = roomInput.text.toString().trim()
+        fun answer(box: AppDialog, yes: Boolean) {
+            box.dialog.dismiss()
+            lifecycleScope.launch {
+                askRooms(room, "control=allow", CallKey.value, org.json.JSONObject().put("key", Device.key(this@MainActivity)).put("yes", yes).toString())
+                if (yes) showNote("$asking can now tap and swipe on this phone, until you stop sharing.")
+            }
+        }
+        appDialog(
+            "$asking asks to control this phone", "They could tap and swipe on your screen until you stop sharing it.", emptyList(),
+            listOf(
+                "Decline" to { box: AppDialog -> answer(box, false) },
+                "Allow" to { box: AppDialog ->
+                    if (RemoteControlService.running != null) answer(box, true)
+                    else {
+                        box.dialog.dismiss()
+                        appDialog(
+                            "Switch remote control on first",
+                            "In the phone's Accessibility settings, turn on \"360 Call remote control\". Then come back and allow.", emptyList(),
+                            listOf(
+                                "Decline" to { second: AppDialog -> answer(second, false) },
+                                "Open settings" to { _: AppDialog -> runCatching { startActivity(Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS)) }; Unit },
+                                "Allow now" to { second: AppDialog ->
+                                    if (RemoteControlService.running != null) answer(second, true) else second.say("Remote control is still switched off.")
+                                },
+                            ),
+                        )
+                        Unit
+                    }
+                },
+            ),
+        )
+    }
+
     private fun onChatState(state: ChatClient.State) {
+        onScreenState(state.screen)
         val line = findViewById<TextView>(R.id.chatTyping)
         val others = if (state.typingByDevice) state.typing else state.typing.filter { it != myName }
         line.removeCallbacks(hideTyping)
@@ -3957,7 +4114,7 @@ class MainActivity : AppCompatActivity() {
                 // picture to the connection; both for the length of this connection.
                 sharpSending = false
                 launch {
-                    SharpView(sender, ::logFromAnyThread).run(
+                    SharpView(sender, ::logFromAnyThread).also { sharpView = it }.run(
                         looksUrl = "${CallAddress.site(server)}/chat/$room",
                         whipUrl = "${CallAddress.media(server)}/$room$SHARP_SUFFIX/whip",
                     ) { sending -> sharpSending = sending }
@@ -4094,6 +4251,7 @@ class MainActivity : AppCompatActivity() {
     /** Pushes the mute and video switches to the sender and shows them on the buttons. */
     private fun applyCallToggles() {
         publisher?.microphoneMuted = microphoneMuted
+        publisher?.soundOff = soundOff
         publisher?.videoPaused = videoPaused
         styleToggle(muteButton, microphoneMuted, R.drawable.ic_mic, R.drawable.ic_mic_off, R.string.mute, R.string.unmute)
         styleToggle(videoButton, videoPaused, R.drawable.ic_videocam, R.drawable.ic_videocam_off, R.string.video_off, R.string.video_on)
@@ -4140,6 +4298,8 @@ class MainActivity : AppCompatActivity() {
             if (haveSelf) add(selfFeed)
             remoteFeeds.forEachIndexed { index, feed ->
                 // Someone with sound only is shown as a person, so that they are not forgotten.
+                // (The place this phone's own screen goes out to is left out.)
+                if (index + 1 == screenPlace) return@forEachIndexed
                 if (remoteHasVideo[index]) add(feed) else if (remotePresent[index]) add(remoteAvatars[index])
             }
         }
@@ -4794,6 +4954,8 @@ class MainActivity : AppCompatActivity() {
         directCam?.stop()
         directCam = null
         babyCamWanted = false
+        soundOff = false
+        publisher?.soundOff = false
         publisher?.stop()
         if (phase == Phase.STARTING_CALL || phase == Phase.IN_CALL) setPhase(Phase.READY, message)
     }
@@ -5090,6 +5252,10 @@ class MainActivity : AppCompatActivity() {
         const val LIKE_SHAKE_MS = 900L
         /** How many other people can be in a call. Must match PLACES in viewer/index.html. */
         const val PLACES = 6
+        /** How the notices of someone coming and going end (see tidyComings). */
+        val COMINGS = listOf("joined the room", "left the room", "is back in the room")
+        val RECORDINGS = listOf("started recording the call", "stopped recording")
+        const val RENAMED = " is now called "
         /** Person 3 in room "x6" sends to "x6-p3". Must match PLACE_SUFFIX in viewer/index.html. */
         const val PLACE_SUFFIX = "-p"
         const val SERVER_CHECK_TIMEOUT_MS = 3000
