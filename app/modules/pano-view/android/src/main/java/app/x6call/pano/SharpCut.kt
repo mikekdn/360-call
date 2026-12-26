@@ -11,6 +11,7 @@ import com.oney.WebRTCModule.AbstractVideoCaptureController
 import com.oney.WebRTCModule.EglUtils
 import org.webrtc.CapturerObserver
 import org.webrtc.EglBase
+import org.webrtc.GlRectDrawer
 import org.webrtc.GlShader
 import org.webrtc.GlTextureFrameBuffer
 import org.webrtc.GlUtil
@@ -19,6 +20,7 @@ import org.webrtc.SurfaceTextureHelper
 import org.webrtc.TextureBufferImpl
 import org.webrtc.VideoCapturer
 import org.webrtc.VideoFrame
+import org.webrtc.VideoFrameDrawer
 import org.webrtc.VideoSink
 import org.webrtc.VideoTrack
 import org.webrtc.YuvConverter
@@ -41,6 +43,19 @@ class SharpCut(private val of: VideoTrack) : AbstractVideoCaptureController(1040
     /** One picture of the few that are drawn in turn; the call holds on to it until it is packed. */
     private class Sheet { val picture = GlTextureFrameBuffer(GLES20.GL_RGBA); var isOut = false }
 
+    /** A copy of the whole picture, upright. */
+    private class Flat {
+        val picture = GlTextureFrameBuffer(GLES20.GL_RGBA)
+        private val drawer = VideoFrameDrawer()
+        private val plain = GlRectDrawer()
+        fun take(frame: VideoFrame) {
+            picture.setSize(frame.rotatedWidth, frame.rotatedHeight)
+            GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, picture.frameBufferId)
+            drawer.drawFrame(frame, plain, null, 0, 0, picture.width, picture.height)
+        }
+        fun release() { plain.release(); drawer.release(); picture.release() }
+    }
+
     private inner class Cutter : VideoCapturer, VideoSink {
         private val thread = HandlerThread("SharpCut").apply { start() }
         private val handler = Handler(thread.looper)
@@ -52,7 +67,9 @@ class SharpCut(private val of: VideoTrack) : AbstractVideoCaptureController(1040
         // Used on the drawing thread only. (The drawing goes to textures of its own and not through the
         // helper's surface: swapping that waits for its reader, while holding the lock the reader needs.)
         private var egl: EglBase? = null
-        private var shader: GlShader? = null
+        private val shaders = arrayOfNulls<GlShader>(2)
+        private val flat by lazy(LazyThreadSafetyMode.NONE) { Flat() }
+        private var usedFlat = false
         private var packer: YuvConverter? = null
         private val sheets = List(3) { lazy(LazyThreadSafetyMode.NONE) { Sheet() } }
         private var drawn = 0
@@ -106,20 +123,23 @@ class SharpCut(private val of: VideoTrack) : AbstractVideoCaptureController(1040
 
         private fun draw(frame: VideoFrame): VideoFrame? {
             val plan = plan ?: return null
-            val buffer = frame.buffer as? VideoFrame.TextureBuffer
-            if (buffer?.type != VideoFrame.TextureBuffer.Type.OES) { say("the whole picture is not one to draw from: ${frame.buffer.javaClass.simpleName}"); return null }
-            val shader = readyToDraw()
+            makeReady()
             val sheet = sheets.firstOrNull { !it.isInitialized() || !it.value.isOut }?.value ?: return null
             val width = plan[0].toInt()
             val height = plan[1].toInt()
             sheet.picture.setSize(width, height)
+            // The camera's pictures are drawn from as they come. One that lies on its side, or that the call has already unpacked, is laid flat first.
+            val buffer = (frame.buffer as? VideoFrame.TextureBuffer)?.takeIf { it.type == VideoFrame.TextureBuffer.Type.OES && frame.rotation == 0 }
+            val kind = if (buffer != null) GLES11Ext.GL_TEXTURE_EXTERNAL_OES else GLES20.GL_TEXTURE_2D
+            if (buffer == null) { usedFlat = true; flat.take(frame) }
+            val shader = shaderFor(buffer != null)
             GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, sheet.picture.frameBufferId)
             GLES20.glViewport(0, 0, width, height)
             shader.useProgram()
             GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
-            GLES20.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, buffer.textureId)
+            GLES20.glBindTexture(kind, buffer?.textureId ?: flat.picture.textureId)
             GLES20.glUniform1i(shader.getUniformLocation("tex"), 0)
-            GLES20.glUniformMatrix4fv(shader.getUniformLocation("texMatrix"), 1, false, RendererCommon.convertMatrixFromAndroidGraphicsMatrix(buffer.transformMatrix), 0)
+            GLES20.glUniformMatrix4fv(shader.getUniformLocation("texMatrix"), 1, false, RendererCommon.convertMatrixFromAndroidGraphicsMatrix(buffer?.transformMatrix ?: Matrix()), 0)
             GLES20.glUniform2f(shader.getUniformLocation("size"), plan[0], plan[1])
             GLES20.glUniform1f(shader.getUniformLocation("strip"), plan[2])
             GLES20.glUniform1f(shader.getUniformLocation("yaw"), plan[3])
@@ -129,23 +149,27 @@ class SharpCut(private val of: VideoTrack) : AbstractVideoCaptureController(1040
             GLES20.glUniform1f(shader.getUniformLocation("second"), plan[8])
             shader.setVertexAttribArray("pos", 2, CORNERS)
             GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
-            GLES20.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, 0)
+            GLES20.glBindTexture(kind, 0)
             GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, 0)
             GlUtil.checkNoGLES2Error("SharpCut")
             GLES20.glFinish() // (others read the picture from their own drawing threads)
             sheet.isOut = true
-            if (++drawn == 1 || drawn % 150 == 0) say("$drawn drawn, $width x $height")
+            if (++drawn == 1 || drawn % 150 == 0) say("$drawn drawn, $width x $height, from ${frame.buffer.javaClass.simpleName}")
             val made = TextureBufferImpl(width, height, VideoFrame.TextureBuffer.Type.RGB, sheet.picture.textureId, Matrix(), handler, packer) {
                 handler.post { sheet.isOut = false; if (over) endWhenBack() }
             }
             return VideoFrame(made, 0, frame.timestampNs)
         }
 
-        private fun readyToDraw(): GlShader {
+        private fun makeReady() {
             val made = egl ?: EglBase.create(EglUtils.getRootEglBaseContext(), EglBase.CONFIG_PIXEL_BUFFER).also { it.createDummyPbufferSurface(); egl = it }
             made.makeCurrent()
             if (packer == null) packer = YuvConverter()
-            return shader ?: GlShader(VERTEX, FRAGMENT).also { shader = it }
+        }
+
+        private fun shaderFor(asItComes: Boolean): GlShader {
+            val at = if (asItComes) 0 else 1
+            return shaders[at] ?: GlShader(VERTEX, if (asItComes) FROM_CAMERA + FRAGMENT else FROM_FLAT + FRAGMENT).also { shaders[at] = it }
         }
 
         /** Lets go of everything, once no picture is still being packed: that is done on this thread too. */
@@ -156,7 +180,8 @@ class SharpCut(private val of: VideoTrack) : AbstractVideoCaptureController(1040
                 egl?.makeCurrent()
                 sheets.forEach { if (it.isInitialized()) it.value.picture.release() }
                 packer?.release()
-                shader?.release()
+                shaders.forEach { it?.release() }
+                if (usedFlat) flat.release()
             }
             runCatching { egl?.release() }
             thread.quitSafely()
@@ -176,10 +201,9 @@ class SharpCut(private val of: VideoTrack) : AbstractVideoCaptureController(1040
 
         // For each point: which way it looks from the middle of the 360 picture, then the matching
         // spot in that picture (360 degrees wide, 180 tall). The turning is the same as in PanoDrawer.
+        const val FROM_CAMERA = "#extension GL_OES_EGL_image_external : require\nprecision highp float;\nuniform samplerExternalOES tex;\n"
+        const val FROM_FLAT = "precision highp float;\nuniform sampler2D tex;\n"
         const val FRAGMENT = """
-            #extension GL_OES_EGL_image_external : require
-            precision highp float;
-            uniform samplerExternalOES tex;
             uniform mat4 texMatrix;
             uniform vec2 size;
             uniform float strip;
