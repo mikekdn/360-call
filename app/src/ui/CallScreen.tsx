@@ -56,7 +56,7 @@ export function CallScreen({ room, call, small, onMenu }: { room: RoomModel; cal
   const lonely = tiles.length === 1 ? tiles[0] : null;
 
   const tile = (one: Exclude<Big, null>) => (
-    <Pressable key={one} accessibilityRole="button" accessibilityLabel={one === 'around' ? 'The 360 camera' : one === 'me' ? 'Your camera' : state.people.find((p) => p.place === one)?.name || 'Someone in the call'}
+    <Pressable key={one} accessibilityRole="button" accessibilityLabel={one === 'around' ? 'The 360 camera' : one === 'me' ? 'Your camera' : state.people.find((p) => p.place === one)?.name || `Place ${one}`}
       onPress={() => { touch(); if (can(one)) call.enlarge(one); }} style={[size(one), { borderRadius: 16, overflow: 'hidden', backgroundColor: '#000' }]}>
       {one === 'around' ? <Around call={call} around={state.around!} sharp={null} top={0} main={false} onTouch={touch} />
         : one === 'me' ? <RTCView testID="mine" streamURL={state.mine!.toURL()} mirror={state.front} zOrder={1} objectFit="cover" style={{ flex: 1 }} />
