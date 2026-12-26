@@ -1,6 +1,6 @@
 #!/bin/bash
-# Builds the app for Apple's iPhone simulator, walks through it there, or packs an unsigned app for real
-# iPhones (after build). Needs a Mac with Xcode 26.
+# Packs an unsigned app for real iPhones, or builds the app for Apple's iPhone simulator and walks through
+# it there. Needs a Mac with Xcode 26.
 #   e2e/iphone.sh build|walk|archive <folder for the build> <folder for pictures and logs>
 set -eu
 step=$1; dd=$2; out=$3; cd "$(dirname "$0")/.."; mkdir -p "$out"; temp=${RUNNER_TEMP:-/tmp}
@@ -8,13 +8,16 @@ say() { echo "$(date +%T) $*"; }
 # The newest iOS this Xcode has a simulator for. Its first start takes minutes, so it is started while the app is being built.
 simulator() { xcrun simctl list devices available -j | python3 -c "import json,re,sys; d=json.load(sys.stdin)['devices']; ios=sorted((k for k in d if 'iOS-26' in k), key=lambda k: [int(n) for n in re.findall(r'\d+', k)]); print([x['udid'] for k in reversed(ios) for x in d[k] if x['name'].startswith('iPhone 1') and 'Pro' in x['name']][0])"; }
 tools() { brew install mediamtx ffmpeg; python3 -m pip install -q --break-system-packages numpy pillow; npm install -g --no-audit --no-fund appium@4.1.0; appium driver install --source=npm appium-xcuitest-driver@13.15.0; appium driver run xcuitest download-wda -- --kind=sim --platform=iOS --outdir="$temp/wda" || true; }
+prepare() {
+  npx expo prebuild --platform ios --no-install
+  (cd ios && pod install > "$out/pods.log" 2>&1) || { tail -40 "$out/pods.log"; exit 1; }
+  say "building"
+}
 if [ "$step" = build ]; then
   # (What the walk needs is fetched meanwhile.)
   tools > "$out/tools.log" 2>&1 & fetching=$!
   xcrun simctl boot "$(simulator)"; say "simulator started"
-  npx expo prebuild --platform ios --no-install
-  (cd ios && pod install > "$out/pods.log" 2>&1) || { tail -40 "$out/pods.log"; exit 1; }
-  say "building"
+  prepare
   work=$(ls -d ios/*.xcworkspace); name=$(basename "$work" .xcworkspace)
   xcodebuild -workspace "$work" -scheme "$name" -configuration Release -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' \
     -derivedDataPath "$dd" ARCHS=arm64 ONLY_ACTIVE_ARCH=YES CODE_SIGN_IDENTITY=- CODE_SIGNING_REQUIRED=NO COMPILER_INDEX_STORE_ENABLE=NO build > "$out/build.log" 2>&1 \
@@ -23,6 +26,7 @@ if [ "$step" = build ]; then
   say "tools ready"; exit 0
 fi
 if [ "$step" = archive ]; then
+  [ -d ios ] || prepare
   work=$(ls -d ios/*.xcworkspace); name=$(basename "$work" .xcworkspace)
   xcodebuild -workspace "$work" -scheme "$name" -configuration Release -destination 'generic/platform=iOS' \
     -archivePath "$out/360Call.xcarchive" CODE_SIGNING_ALLOWED=NO COMPILER_INDEX_STORE_ENABLE=NO archive > "$out/archive.log" 2>&1 \

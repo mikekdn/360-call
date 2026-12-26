@@ -68,13 +68,18 @@ export function CallScreen({ room, call, small, onMenu }: { room: RoomModel; cal
   const floats = big !== null && big !== 'me' && !state.dark;
   useEffect(() => { smallWindow(floats); return () => smallWindow(false); }, [floats]);
   const flat = big === 'around' ? state.flat : person?.seen ? person.stream : null;
+  // A 360 picture that went black is out of sight but still looked at, or nothing would notice its coming back.
+  const blackWatch = state.around && state.black360 && (
+    <View pointerEvents="none" style={{ position: 'absolute', width: 2, height: 2, opacity: 0 }}><Around call={call} around={state.around} sharp={null} top={0} main={false} onTouch={touch} /></View>
+  );
   if (Platform.OS === 'android' && width < 260 && height < 400) { // (that window)
-    return <View style={{ flex: 1, backgroundColor: '#000' }}><Picture call={call} big={big} person={person} others={others} top={0} main={false} onTouch={touch} tiny /></View>;
+    return <View style={{ flex: 1, backgroundColor: '#000' }}>{blackWatch}<Picture call={call} big={big} person={person} others={others} top={0} main={false} onTouch={touch} tiny /></View>;
   }
 
   if (small) {
     return (
       <Pressable testID="smallCall" accessibilityRole="button" accessibilityLabel="Back to the call" onPress={() => room.showChat(false)} style={[styles.small, { top: edges.top + 68 }]}>
+        {blackWatch}
         <View pointerEvents="none" style={{ flex: 1 }}><Picture call={call} big={big} person={person} others={others} top={0} main={false} onTouch={touch} tiny /></View>
       </Pressable>
     );
@@ -87,6 +92,7 @@ export function CallScreen({ room, call, small, onMenu }: { room: RoomModel; cal
   return (
     <View style={{ flex: 1, backgroundColor: '#000' }}>
       <StatusBar style="light" hidden={!shown} />
+      {blackWatch}
       {Platform.OS === 'ios' && flat && <RTCPIPView streamURL={flat.toURL()} objectFit="cover" iosPIP={{ enabled: true, startAutomatically: true, stopAutomatically: true, preferredSize: { width: 180, height: 240 } }} style={{ position: 'absolute', left: width / 2 - 45, top: height / 2 - 60, width: 90, height: 120 }} />}
       <Pressable style={StyleSheet.absoluteFill} onPress={touch} accessible={false}><Picture call={call} big={big} person={person} others={others} top={edges.top} main onTouch={touch} /></Pressable>
 

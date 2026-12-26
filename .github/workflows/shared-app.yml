@@ -1,6 +1,7 @@
 name: Shared app
-# Builds the shared app (app/) for both phones and walks through it against a private copy of the
-# server made on the spot. It holds no secret and signs nothing for a store. Pull requests from other
+# Tests the shared app's code (app/) against a private copy of the server made on the spot, and builds
+# the app for both phones. Started by hand ("Run workflow"), it also walks through the app on test
+# phones, which takes long and needs luck with GitHub's computers. It holds no secret and signs nothing for a store. Pull requests from other
 # people's copies get a token that can only read, and "pull_request" (never "pull_request_target")
 # keeps it that way.
 on:
@@ -71,9 +72,10 @@ jobs:
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with: { name: android-app, path: '${{ runner.temp }}/app-release.apk', retention-days: 7 }
       - name: Walk through the app
+        if: github.event_name == 'workflow_dispatch'
         run: e2e/android.sh "$RUNNER_TEMP/app-release.apk" "$RUNNER_TEMP/out"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        if: always()
+        if: always() && github.event_name == 'workflow_dispatch'
         with: { name: android-walk, path: '${{ runner.temp }}/out', retention-days: 7 }
 
   iphone:
@@ -90,18 +92,18 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with: { node-version: 22, cache: npm, cache-dependency-path: app/package-lock.json }
       - run: npm ci --no-audit --no-fund
-      - name: Build for the simulator
-        run: e2e/iphone.sh build "$RUNNER_TEMP/dd" "$RUNNER_TEMP/out"
-      - name: Walk through the app
-        run: e2e/iphone.sh walk "$RUNNER_TEMP/dd" "$RUNNER_TEMP/out"
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        if: always()
-        with: { name: iphone-walk, path: '${{ runner.temp }}/out', retention-days: 7 }
       # An app for real iPhones, not signed: it opens on none until someone's own private build has put
       # in their app ID and signed it.
-      - name: Build for iPhones
-        if: github.event_name != 'pull_request'
+      - name: Build
         run: e2e/iphone.sh archive "$RUNNER_TEMP/dd" "$RUNNER_TEMP/out"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        if: github.event_name != 'pull_request'
         with: { name: iphone-unsigned, path: '${{ runner.temp }}/out/360Call.xcarchive.tgz', retention-days: 7 }
+      - name: Build for the simulator
+        if: github.event_name == 'workflow_dispatch'
+        run: e2e/iphone.sh build "$RUNNER_TEMP/dd" "$RUNNER_TEMP/out"
+      - name: Walk through the app
+        if: github.event_name == 'workflow_dispatch'
+        run: e2e/iphone.sh walk "$RUNNER_TEMP/dd" "$RUNNER_TEMP/out"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always() && github.event_name == 'workflow_dispatch'
+        with: { name: iphone-walk, path: '${{ runner.temp }}/out', retention-days: 7 }

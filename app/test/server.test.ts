@@ -92,6 +92,16 @@ test('two phones in a call, and the 360 camera', options, async () => {
     await until('the view on what moves', () => Math.abs(ben.view.yaw - Math.PI / 2) < 0.1);
     await until('Ann following too', () => Math.abs(ann.aim().yaw - Math.PI / 2) < 0.15);
 
+    // The camera's own phone pauses its picture, which then comes black: seen as such only once it lasts, and gone as soon as it is back.
+    let light = 90;
+    ann.glance = async () => new Uint8Array(ACROSS * DOWN).fill(light);
+    light = 0;
+    await wait(700);
+    assert.equal(ann.state.black360, false, 'a black start is not taken for a paused camera');
+    await until('the paused camera', () => ann.state.black360);
+    light = 90;
+    await until('the camera back', () => !ann.state.black360);
+
     // Ann leaves, and Ben no longer has her picture.
     const hers = ann.state.place;
     await ann.leave();

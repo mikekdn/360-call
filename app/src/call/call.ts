@@ -545,10 +545,12 @@ export class Call {
         if (found?.length) { people = found; peopleAt = seconds(); }
       }
     })();
+    let blacks = 0; // (looks in a row; the very first pictures of a camera that has just come can be black)
     for (; !this.over.signal.aborted; await wait(EVERY_MS)) {
       const now = this.state.around && await this.glance?.(ACROSS, DOWN).catch(() => null);
       if (!now?.length) { last = null; continue; }
-      const black360 = isBlack(now);
+      blacks = isBlack(now) ? blacks + 1 : 0;
+      const black360 = blacks > 0 && (blacks >= 4 || this.state.black360);
       if (black360 !== this.state.black360) this.set({ black360, status: black360 ? "The 360 camera's video is off; sound only." : '360 camera live. Drag to look around.' });
       if (!free()) { last = null; follower.letGo(); continue; }
       const found = last && whereItMoves(now, last, this.looking(), seconds() - peopleAt < 2.5 ? people : []);

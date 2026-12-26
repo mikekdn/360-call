@@ -238,6 +238,7 @@ if (android) await step('send from a 360 camera, with its sharp part', async () 
   await picture('8-sending-360');
   const whole = await lanesOf('x6');
   if (!/H264|VP8/.test(lanes) || !/H264|VP8/.test(whole)) throw new Error(`the server gets ${whole}, and of the sharp part ${lanes}`);
+  await wait(3000); // (the first pictures were taken before the view was turned)
   execFileSync('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y', '-rtsp_transport', 'tcp', '-i', 'rtsp://127.0.0.1:8654/x6-v1', '-frames:v', '1', `${out}/8-sharp.png`], { timeout: 30_000 });
   return `the server gets ${whole}; ${execFileSync('python3', ['e2e/view.py', 'marker', `${out}/8-sharp.png`, '0.8', '-0.3'], { encoding: 'utf8' }).trim()}`;
 });
