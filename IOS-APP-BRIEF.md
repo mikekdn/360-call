@@ -8,6 +8,9 @@ his who has a Mac.
 **Read this first, then read the two reference files** named under "Where the code is". They
 are the real specification. Where this brief and those files disagree, the files win.
 
+What has been added since this brief was written (viewpoints, who is here, the call as a small
+picture over the chat, follow movement, the smaller 360 preview) is in `IOS-360-FEATURES.md`.
+
 ## What the app is
 
 A video-calling app for family and friends, built around an **Insta360 X6** 360 camera.

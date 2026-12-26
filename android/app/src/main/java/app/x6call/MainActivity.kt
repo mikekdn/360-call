@@ -4008,7 +4008,7 @@ class MainActivity : AppCompatActivity() {
      * connection cannot keep up, and back up once it has clearly recovered. The size chosen in the
      * settings is the largest it goes. While the sharp picture of the part being looked at is
      * going out as well, the whole picture only has to be good enough for turning, so it is sent
-     * at the smallest size.
+     * as a small preview (PREVIEW_360_WIDTH across).
      */
     private suspend fun fitVideoToConnection(sender: WhipPublisher) {
         val sizes = resolutions.filter { it.width <= sendResolution.width }.sortedBy { it.width }
@@ -4040,10 +4040,14 @@ class MainActivity : AppCompatActivity() {
             if (use != applied || sharp != appliedSharp) {
                 applied = use
                 appliedSharp = sharp
-                sender.limitVideoSize(sizes[use].width, sizes[use].height)
-                sender.limitVideoBitrate((if (sharp) SMALL_360_MBPS else sendResolution.mbps) * 1_000_000)
+                // (Under the sharp picture the whole one is a preview for turning the view and for
+                // spotting movement: smaller than any size in the settings, at a low data rate.)
+                val width = if (sharp) PREVIEW_360_WIDTH else sizes[use].width
+                val height = if (sharp) PREVIEW_360_WIDTH / 2 else sizes[use].height
+                sender.limitVideoSize(width, height)
+                sender.limitVideoBitrate(if (sharp) PREVIEW_360_BPS else sendResolution.mbps * 1_000_000)
                 log(
-                    "360 picture now sent at ${sizes[use].width}×${sizes[use].height}" +
+                    "360 picture now sent at $width×$height" +
                         if (sharp) " (small: the sharp view carries the detail)" else " (fitted to the connection)",
                 )
             }
@@ -5072,7 +5076,9 @@ class MainActivity : AppCompatActivity() {
         const val STEP_DOWN_BELOW = 0.6   // of the current size's data rate
         const val STEP_UP_ABOVE = 0.85    // of the next size's data rate
         const val GOOD_CHECKS_TO_STEP_UP = 3
-        const val SMALL_360_MBPS = 2
+        /** The whole 360 picture while the sharp one goes out as well: its width (it is twice as wide as tall) and data rate. */
+        const val PREVIEW_360_WIDTH = 960
+        const val PREVIEW_360_BPS = 700_000
         /** How long an interrupted connection may take to heal by itself before it is replaced. */
         const val LINK_DOWN_GRACE_MS = 5_000L
         /** After a drop, how long to keep trying to reconnect, and how long to wait between tries. */
