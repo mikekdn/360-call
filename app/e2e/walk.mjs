@@ -15,7 +15,7 @@ const wait = (ms) => new Promise((done) => setTimeout(done, ms));
 /** (Not with fetch, which gives up after 5 minutes: a slow computer can take longer to start the first session.) */
 function ask(method, path, body) {
   return new Promise((done, failed) => {
-    const asked = request(`http://127.0.0.1:4723${path}`, { method, headers: { 'Content-Type': 'application/json' }, signal: AbortSignal.timeout(path === '/session' ? 900_000 : 45_000) }, async (answer) => {
+    const asked = request(`http://127.0.0.1:4723${path}`, { method, headers: { 'Content-Type': 'application/json' }, signal: AbortSignal.timeout(path === '/session' ? 900_000 : 90_000) }, async (answer) => {
       try {
         const { value } = await json(answer);
         if (answer.statusCode >= 400) throw new Error(`${method} ${path}: ${value?.message?.split('\n')[0]}`);
@@ -34,6 +34,7 @@ const { sessionId } = await ask('POST', '/session', { capabilities: { alwaysMatc
 } : {
   platformName: 'iOS', 'appium:automationName': 'XCUITest', 'appium:bundleId': APP, 'appium:udid': device, 'appium:newCommandTimeout': 300,
   'appium:autoAcceptAlerts': true, 'appium:waitForIdleTimeout': 0, 'appium:simulatorStartupTimeout': 480000, 'appium:wdaLaunchTimeout': 400000,
+  'appium:isHeadless': true, // (or the simulator is shut down and started again to give it a window)
   // The tool that presses the buttons, made ready by its makers; without it, it is built first, which takes minutes.
   ...(process.env.WDA ? { 'appium:usePreinstalledWDA': true, 'appium:prebuiltWDAPath': process.env.WDA } : {}),
 } } });

@@ -11,9 +11,10 @@ tools() { brew install mediamtx ffmpeg; python3 -m pip install -q --break-system
 if [ "$step" = build ]; then
   # (What the walk needs is fetched meanwhile.)
   tools > "$out/tools.log" 2>&1 & fetching=$!
-  xcrun simctl boot "$(simulator)"
+  xcrun simctl boot "$(simulator)"; say "simulator started"
   npx expo prebuild --platform ios --no-install
   (cd ios && pod install > "$out/pods.log" 2>&1) || { tail -40 "$out/pods.log"; exit 1; }
+  say "building"
   work=$(ls -d ios/*.xcworkspace); name=$(basename "$work" .xcworkspace)
   xcodebuild -workspace "$work" -scheme "$name" -configuration Release -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' \
     -derivedDataPath "$dd" ARCHS=arm64 ONLY_ACTIVE_ARCH=YES CODE_SIGN_IDENTITY=- CODE_SIGNING_REQUIRED=NO COMPILER_INDEX_STORE_ENABLE=NO build > "$out/build.log" 2>&1 \
@@ -39,7 +40,7 @@ say "simulator ready"
 xcrun simctl install "$id" "$(ls -d "$dd"/Build/Products/Release-iphonesimulator/*.app | head -1)"
 xcrun simctl privacy "$id" grant microphone app.x6call.trial; xcrun simctl privacy "$id" grant camera app.x6call.trial || true
 WDA=$(find "$temp/wda" -maxdepth 3 -name '*.app' 2> /dev/null | head -1); export WDA; say "with ${WDA:-a tool that is still to be built}"
-nohup appium --log-level info --log-no-colors > "$out/appium.log" 2>&1 &
+nohup appium --log-level info --log-no-colors --keep-alive-timeout 0 > "$out/appium.log" 2>&1 &
 for _ in $(seq 40); do curl -s http://127.0.0.1:4723/status > /dev/null && break; sleep 1; done
 say "walking"
 perl -e "alarm 1500; exec @ARGV" node e2e/walk.mjs ios http://127.0.0.1:8080 "$password" "$out" "$id" && ok=0 || ok=1
