@@ -29,4 +29,8 @@ for _ in $(seq 40); do curl -s http://127.0.0.1:4723/status > /dev/null && break
 adb logcat -c
 timeout 480 node e2e/walk.mjs android 10.0.2.2 "$password" "$out" && ok=0 || ok=1
 adb logcat -d > "$out/logcat.txt"; cp "$temp"/bed/*.log "$out/"
+if [ $ok = 1 ]; then # what to look at first
+  grep -E "FATAL|AndroidRuntime|VideoEncoder|Camera2Session|CameraCapturer|SharpCut|WebRTCModule: (getUserMedia|Using)" "$out/logcat.txt" | cut -c1-220 | tail -60
+  grep -E "x6-p[2-6]" "$out/media.log" | tail -20
+fi
 exit $ok

@@ -4,10 +4,37 @@ import { test } from 'node:test';
 import { readRoomLink, readServer } from '../src/core/address';
 import { addOlder, follow, load } from '../src/core/chatLog';
 import { LookAround, MotionAim, SharedLook } from '../src/core/look';
+import { FitSize } from '../src/core/fit';
+import { planSharp } from '../src/core/sharp';
 import { opens } from '../src/core/childLock';
 import { ACROSS, DOWN, Follower, isBlack, shortTurn, whereItMoves } from '../src/core/movement';
 
 const near = (a: number, b: number, by = 1e-6) => assert.ok(Math.abs(a - b) <= by, `${a} is not ${b}`);
+
+test('the sharp picture says where it was taken from', () => {
+  for (const [yaw, pitch, tanH, tanV] of [[0, 0, 0.4, 0.8], [2.5, -0.7, 1.4, 0.7], [-9, 1.5, 0.3, 0.3], [Math.PI, 0.2, 5, 5]]) {
+    const [width, height, strip, atYaw, atPitch, tanX, tanY, first, second] = planSharp({ yaw, pitch, tanH, tanV });
+    // Read back the way the apps and the web page read it.
+    const lit = [...first.toString(2).padStart(16, '0'), ...second.toString(2).padStart(16, '0')].map(Number);
+    assert.equal(lit.length, 32);
+    const number = (from: number, to: number) => parseInt(lit.slice(from, to).join(''), 2);
+    const even = (from: number, to: number) => 1 - (lit.slice(from, to).reduce((sum, one) => sum + one, 0) % 2);
+    assert.deepEqual([lit[30], lit[31]], [even(0, 12), even(12, 30)]);
+    assert.ok(Math.abs((number(0, 12) / 4096) * 2 * Math.PI - Math.PI - atYaw) < 1e-9 && Math.abs(Math.sin(atYaw - yaw)) < 0.001);
+    assert.ok(Math.abs((number(12, 23) / 2047) * Math.PI - Math.PI / 2 - atPitch) < 1e-9 && Math.abs(atPitch - pitch) < 0.001);
+    assert.ok(Math.abs(Math.tan(((number(23, 30) + 20) * Math.PI) / 360) - tanX) < 1e-9);
+    // It covers the screens, or as much as the strip can say.
+    if (tanH < 3) assert.ok(tanX >= tanH && tanY >= tanV);
+    assert.ok(Math.abs(tanY / tanX - (height - strip) / width) < 1e-9);
+  }
+});
+
+test('the whole 360 picture fits the connection', () => {
+  const fit = new FitSize({ width: 1920, height: 960 });
+  assert.equal(fit.look(null).width, 1920);
+  assert.equal(fit.look(2_000_000).width, 1440);
+  assert.deepEqual([6e6, 6e6, 1e6, 6e6, 6e6, 6e6].map((room) => fit.look(room).width), [1440, 1440, 1440, 1440, 1440, 1920]);
+});
 
 test('server addresses', () => {
   const cases: [string, string | null][] = [

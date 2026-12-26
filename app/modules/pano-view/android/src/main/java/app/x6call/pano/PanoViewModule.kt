@@ -16,11 +16,15 @@ import com.facebook.react.bridge.ReactContext
 import com.facebook.react.bridge.UiThreadUtil
 import com.facebook.react.jstasks.HeadlessJsTaskConfig
 import com.facebook.react.jstasks.HeadlessJsTaskContext
+import com.oney.WebRTCModule.OwnPicture
+import com.oney.WebRTCModule.WebRTCModule
 import expo.modules.kotlin.Promise
+import expo.modules.kotlin.exception.CodedException
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
 import expo.modules.kotlin.records.Field
 import expo.modules.kotlin.records.Record
+import org.webrtc.VideoTrack
 
 /** Which picture to draw: the connection it came in on (react-native-webrtc's number) and the track's id. */
 class TrackRef : Record {
@@ -30,6 +34,9 @@ class TrackRef : Record {
 
 /** The parts of the call that have to be Android's own: the 360 drawing, where the sound comes out, and how the phone is held. */
 class PanoViewModule : Module() {
+
+    @Volatile private var sharp: SharpCut? = null
+    private fun stopSharp() { sharp = null } // (it ends when its track is let go of)
 
     override fun definition() = ModuleDefinition {
         Name("PanoView")
@@ -53,6 +60,15 @@ class PanoViewModule : Module() {
         AsyncFunction("openWifi") { address: String, port: Int, key: String -> wifi.open(address, port, key) }
         AsyncFunction("answerWifi") { answer: String -> wifi.answer(answer) }
         Function("stopWifi") { wifi.stop() }
+        AsyncFunction("startSharp") { of: String, promise: Promise ->
+            val calls = (appContext.reactContext as? ReactContext)?.getNativeModule(WebRTCModule::class.java) ?: throw CodedException("The call is not ready.")
+            val whole = calls.getTrack(-1, of) as? VideoTrack ?: throw CodedException("There is no 360 picture to cut from.")
+            val cut = SharpCut(whole)
+            sharp = cut
+            OwnPicture.give(calls, cut) { made -> if (made != null) promise.resolve(made) else promise.reject(CodedException("The sharp picture could not be made.")) }
+        }
+        Function("lookSharp") { plan: List<Double> -> sharp?.plan = if (plan.size == 9) FloatArray(9) { plan[it].toFloat() } else null }
+        Function("stopSharp") { stopSharp() }
         AsyncFunction("snapshot") { path: String, promise: Promise -> activity?.let { Snapshot.take(it, path) { taken -> promise.resolve(taken) } } ?: promise.resolve(false) }
         Function("smallWindow") { on: Boolean -> smallWindow(on) }
         OnUserLeavesActivity { if (floats && Build.VERSION.SDK_INT < 31) runCatching { activity?.enterPictureInPictureMode(windowShape(false)) } }

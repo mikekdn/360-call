@@ -1,6 +1,7 @@
 """The 360 view worked out on the computer, to hold the phones' own drawing against.
 
 make:  view.py make around.png sharp.png          draws the sharp picture the test camera sends
+marker: view.py marker sharp.png yaw pitch         reads where a sharp picture says it was taken from
 check: view.py check shot.png "<aim text>" around.png sharp.png|-  compares a screenshot; prints how alike they are
 """
 import re
@@ -89,13 +90,30 @@ def check(shot, aim, source, sharp):
     best = {name: alike(expected(picture, w, h, yaw + dy, pitch + dp, fov, sharp != '-')[part], shown[part])
             for name, (dy, dp) in {'here': (0, 0), 'left': (-.1, 0), 'right': (.1, 0), 'down': (0, -.1), 'up': (0, .1)}.items()}
     without = alike(expected(picture, w, h, yaw, pitch, fov, sharp == '-')[part], shown[part])
-    good = best['here'] > .9 and best['here'] == max(best.values()) and best['here'] > without
+    # Right, if it looks as it should and clearly more so than a small turn away from there. (Stretched, the small picture
+    # is soft. Where the sharp one is out of sight, leaving it out changes nothing.)
+    good = best['here'] > .8 and all(best['here'] > one + .1 for name, one in best.items() if name != 'here') and best['here'] >= without - 1e-6
     print(('GOOD' if good else 'WRONG'), {k: round(v, 3) for k, v in best.items()}, 'other way about the sharp picture:', round(without, 3))
+    return good
+
+
+def marker(shot, yaw, pitch):
+    """Reads where a sharp picture says it was taken from, as the apps do."""
+    seen = np.asarray(Image.open(shot).convert('L'))
+    h, w = seen.shape
+    lit = [int(seen[int(h * STRIP / 2), int((n + .5) / 32 * w)] > 127) for n in range(32)]
+    number = lambda a, b: int(''.join(map(str, lit[a:b])), 2)
+    whole = lit[30] == 1 ^ sum(lit[:12]) % 2 and lit[31] == 1 ^ sum(lit[12:30]) % 2
+    at = number(0, 12) / 4096 * 2 * np.pi - np.pi, number(12, 23) / 2047 * np.pi - np.pi / 2
+    good = whole and abs(at[0] - float(yaw)) < .01 and abs(at[1] - float(pitch)) < .01
+    print('GOOD' if good else 'WRONG', f'sharp part {w}x{h}, taken from yaw {at[0]:.3f} pitch {at[1]:.3f}, checks {whole}')
     return good
 
 
 if __name__ == '__main__':
     if sys.argv[1] == 'make':
         make(*sys.argv[2:])
+    elif sys.argv[1] == 'marker':
+        sys.exit(0 if marker(*sys.argv[2:]) else 1)
     else:
         sys.exit(0 if check(*sys.argv[2:]) else 1)

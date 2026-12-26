@@ -1,5 +1,5 @@
 import type { MediaStreamTrack } from 'react-native-webrtc';
-import { PLACES, streams } from '../core/address';
+import { isTestServer, PLACES, streams } from '../core/address';
 import type { RoomClient } from '../core/client';
 import { clampPitch, LookAround, MotionAim, SharedLook, type Aim, type LookPost } from '../core/look';
 import type { LooksState } from '../core/models';
@@ -8,6 +8,7 @@ import { log } from '../core/log';
 import { company, namesIn } from '../core/words';
 import { add, AlertWatch, ArrivalWatch, judge, none, since, type Count, type Quality } from '../core/watch';
 import { sendTo, Watcher, type Link, type LinkState } from './link';
+import { Sender360, standIn, type Camera360, type SharpCut } from './sender360';
 import { webrtc } from './webrtc';
 
 type Stream = InstanceType<typeof webrtc.MediaStream>;
@@ -49,6 +50,10 @@ export type CallState = {
   alertOnSound: boolean;
   alertOnMovement: boolean;
   mine: Stream | null;
+  /** This phone sends from the 360 camera linked with it. */
+  sending360: 'off' | 'starting' | 'on';
+  /** This phone, which has the 360 camera, keeps the view to itself. */
+  locked: boolean;
   place: number;
   sending: LinkState | 'off';
   status: string;
@@ -60,15 +65,17 @@ export type Phone = {
   stopSound(): void;
   /** Lets the call go on while the app is not on screen: the room's name, or null once it is over. */
   keepCall?(title: string | null): void;
+  camera360?: Camera360 | null;
+  sharpCut?: SharpCut;
   startMotion(hear: (back: { x: number; y: number; z: number }) => void): () => void;
 };
 
 /** What of the state goes in the log. (Never the status: it can hold a name.) */
-const NOTED = ['link360', 'sending', 'place', 'talking', 'camera', 'motion', 'following', 'black360', 'live', 'sound', 'soundOnly', 'dark'] as const;
+const NOTED = ['link360', 'sending', 'sending360', 'locked', 'place', 'talking', 'camera', 'motion', 'following', 'black360', 'live', 'sound', 'soundOnly', 'dark'] as const;
 
 const wait = (ms: number) => new Promise((done) => setTimeout(done, ms));
 const seconds = () => Date.now() / 1000;
-const refer = (track?: MediaStreamTrack): TrackRef | null =>
+export const refer = (track?: MediaStreamTrack): TrackRef | null =>
   track ? { link: (track as unknown as { _peerConnectionId?: number })._peerConnectionId ?? -1, id: track.id } : null;
 
 /**
@@ -79,7 +86,7 @@ const refer = (track?: MediaStreamTrack): TrackRef | null =>
 export class Call {
   state: CallState = {
     people: [], around: null, sharp: null, flat: null, link360: 'nobody', talking: false, camera: false, front: true, motion: false,
-    following: false, black360: false, live: 1, company: null, sound: true, soundOnly: false, chosen: null, dark: false, alertOnSound: false, alertOnMovement: false, mine: null, place: 0, sending: 'off', status: 'Joining the call…',
+    following: false, black360: false, live: 1, company: null, sound: true, soundOnly: false, chosen: null, dark: false, alertOnSound: false, alertOnMovement: false, mine: null, sending360: 'off', locked: false, place: 0, sending: 'off', status: 'Joining the call…',
   };
   readonly view = new LookAround();
   touching = false;
@@ -184,6 +191,8 @@ export class Call {
     this.over.abort();
     [this.camera360, this.sharpWatcher, ...this.places.values()].forEach((watcher) => watcher.stop());
     Object.values(this.tracks).forEach((track) => track?.stop());
+    this.camera?.stop();
+    await this.sender?.stop();
     this.phone.stopSound();
     this.phone.keepCall?.(null);
     await this.link?.close(this.client);
@@ -210,8 +219,16 @@ export class Call {
 
   // Talking and sharing the camera.
 
-  toggleTalking() { return this.share({ talking: !this.state.talking }); }
-  toggleCamera() { return this.share({ camera: !this.state.camera }); }
+  async toggleTalking() {
+    if (!this.sender) return this.share({ talking: !this.state.talking });
+    this.set({ talking: !this.state.talking });
+    if (this.tracks.audio) this.tracks.audio.enabled = this.state.talking;
+  }
+  async toggleCamera() {
+    if (!this.sender || !this.picture360) return this.share({ camera: !this.state.camera });
+    this.picture360.enabled = !this.state.camera; // (off: everyone sees black, and the camera runs on)
+    this.set({ camera: !this.state.camera });
+  }
 
   flipCamera() {
     const front = !this.state.front;
@@ -226,6 +243,60 @@ export class Call {
     const [track] = (await webrtc.mediaDevices.getUserMedia(asked)).getTracks();
     this.tracks[kind] = track;
   }
+
+  // Sending from a 360 camera linked with this phone. Its microphone goes along with the 360
+  // picture, so meanwhile this phone needs no place.
+
+  private sender: Sender360 | null = null;
+  private picture360: MediaStreamTrack | null = null;
+  /** How the camera is linked with this phone; null where it cannot be. */
+  get canSend360() { return this.camera?.how ?? null; }
+  private get camera() { return this.phone.camera360 ?? (this.phone.sharpCut && isTestServer(this.server) ? standIn : null); }
+
+  async start360() {
+    const camera360 = this.camera;
+    if (!camera360 || this.state.sending360 !== 'off') return;
+    if (this.state.link360 !== 'nobody') return this.set({ status: 'Someone else is sending from a 360 camera already.' });
+    this.set({ sending360: 'starting', status: 'Looking for the 360 camera…' });
+    const { talking } = this.state;
+    try {
+      const picture = await camera360.start({ width: 1920, height: 960 }, (status) => this.set({ status }), (why) => void this.stop360(why));
+      if (this.over.signal.aborted) return camera360.stop();
+      this.picture360 = picture;
+      await this.share({ talking: false, camera: false });
+      await this.track('audio', true).catch(() => {}); // (without a microphone, the picture alone)
+      if (this.tracks.audio) this.tracks.audio.enabled = talking;
+      if (this.over.signal.aborted) return void this.stop360('');
+      this.camera360.stop();
+      this.sharpWatcher.stop();
+      this.phone.keepCall?.(this.title);
+      this.set({ sending360: 'on', talking: talking && !!this.tracks.audio, camera: true, around: refer(picture), sharp: null, flat: null, link360: 'connecting', status: 'Sending from the 360 camera…' });
+      this.sender = new Sender360(this.client, picture, this.tracks.audio, this.phone.sharpCut, (link360) => this.set({ link360, ...(link360 === 'connected' ? { status: 'You are sending from the 360 camera.' } : link360 === 'interrupted' ? { status: 'Connection lost. Sending again…' } : {}) }));
+    } catch (problem) {
+      const why = (problem as Error)?.message || 'unknown';
+      log.note('call', `no 360 camera: ${why}`);
+      camera360.stop();
+      this.set({ sending360: 'off', status: why });
+    }
+  }
+
+  async stop360(why = 'No longer sending from the 360 camera.') {
+    if (this.state.sending360 === 'off') return;
+    const { sender } = this, { talking } = this.state;
+    if (this.state.locked) this.tell({ lock: false });
+    this.sender = this.picture360 = null;
+    this.camera?.stop();
+    await sender?.stop();
+    if (this.over.signal.aborted) return;
+    await this.track('audio', false);
+    this.lose360();
+    this.set({ sending360: 'off', locked: false, talking: false, camera: false, status: why });
+    this.camera360.start();
+    if (talking) await this.share({ talking: true });
+  }
+
+  /** The phone with the camera can keep the view to itself; the server lets no other phone. */
+  toggleLock() { if (this.sender) this.tell({ lock: !this.state.locked }); }
 
   /** (Re)starts the outgoing link with whatever is switched on now. */
   private async share(change: { talking?: boolean; camera?: boolean }) {
@@ -321,8 +392,8 @@ export class Call {
     }
   }
   private askForPictures(on: boolean) {
-    this.set({ soundOnly: !on, ...(on ? {} : { around: null, sharp: null, flat: null }), status: on ? 'Asking for video again…' : 'Poor connection: sound only.' });
-    this.camera360.setPictures(on);
+    this.set({ soundOnly: !on, ...(on || this.sender ? {} : { around: null, sharp: null, flat: null }), status: on ? 'Asking for video again…' : 'Poor connection: sound only.' });
+    this.camera360.setPictures(on); // (what this phone sends itself goes on)
     this.places.forEach((watcher) => watcher.setPictures(on));
   }
   /** The person wants pictures now, whatever the connection is like. */
@@ -407,13 +478,16 @@ export class Call {
   }
   private async deliver(post: LookPost) {
     const { width, height } = this.screen;
-    const state = await this.client.look(this.viewer, this.myName, this.view.tanH(width, height), this.view.tanV, post).catch(() => null);
+    const state = await this.client.look(this.viewer, this.myName, this.view.tanH(width, height), this.view.tanV, this.sender ? { host: true, ...post } : post).catch(() => null);
     if (this.over.signal.aborted) return;
     if (state) this.hear(state);
     const next = this.shared.finished(seconds());
     if (next) await this.deliver(next);
   }
   private hear(state: LooksState) {
+    this.sender?.hear(state);
+    const locked = !!this.sender && state.holder?.id === this.viewer && !!state.holder.locked;
+    if (locked !== this.state.locked) this.set({ locked, status: locked ? 'You have locked the view.' : 'The view is unlocked.' });
     const { stopMotion, say } = this.shared.hear(state, seconds(), this.state.motion);
     if (stopMotion) this.setMotion(false);
     if (say && this.state.around) this.set({ status: say });
@@ -429,7 +503,7 @@ export class Call {
     while (!this.over.signal.aborted) {
       await wait(100);
       const live = this.state.link360 === 'connected';
-      if (live && !this.sharpWatcher.running) this.sharpWatcher.start();
+      if (live && !this.sender && !this.sharpWatcher.running) this.sharpWatcher.start();
       if (!live && this.sharpWatcher.running) { this.sharpWatcher.stop(); this.set({ sharp: null }); }
       const post = live ? this.shared.tick(seconds(), this.looking(), this.state.motion && this.motion.heard) : null;
       if (post) void this.deliver(post);

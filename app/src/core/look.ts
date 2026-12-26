@@ -69,7 +69,7 @@ export class MotionAim {
 }
 
 /** What to tell the server beyond "still watching". */
-export type LookPost = Partial<Aim> & { claim?: true; release?: true };
+export type LookPost = Partial<Aim> & { claim?: true; release?: true; /** Only from the phone with the 360 camera: nobody else can turn the view. */ lock?: boolean };
 
 /**
  * The room's shared view as this device knows it. Everyone looks the same way, and one person at a
@@ -141,7 +141,7 @@ export class SharedLook {
   /** Marks a post as on its way. Taking or giving back the controls waits for one already in flight. */
   begin(post: LookPost, now: number): LookPost | null {
     if (this.posting) {
-      if (post.claim || post.release) this.waiting = post;
+      if (post.claim || post.release || post.lock !== undefined) this.waiting = post;
       return null;
     }
     this.posting = true;

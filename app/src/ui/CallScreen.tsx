@@ -8,11 +8,12 @@ import { RTCPIPView, RTCView } from 'react-native-webrtc';
 import { PanoView, smallWindow, type Numbers, type PanoViewRef } from '../../modules/pano-view';
 import type { RoomModel } from '../app/room';
 import type { Big, Call, Person } from '../call/call';
+import { isTestServer } from '../core/address';
 import { useStore } from '../core/store';
 import { Backdrop, colorOf, colors, Icon, Pill, RoundButton, Words } from './look';
 
 /** The test phones, whose server is the computer they run on, show some figures for the test to read. */
-const isTest = (call: Call) => /^http:\/\/(10\.0\.2\.2|127\.0\.0\.1):/.test(call.server);
+const isTest = (call: { server: string }) => isTestServer(call.server);
 
 /**
  * The call: one picture fills the screen, the rest are tiles along the top (down the left when the
@@ -122,7 +123,7 @@ export function CallScreen({ room, call, small, onMenu }: { room: RoomModel; cal
           <Animated.View style={off(state.talking)} pointerEvents={state.talking ? hidden : 'auto'}><RoundButton id="talk" icon={state.talking ? 'mic' : 'micOff'} label={state.talking ? 'Stop talking' : 'Talk'} off={!state.talking} onPress={() => { touch(); void call.toggleTalking(); }} /></Animated.View>
           <Animated.View style={off(state.camera)} pointerEvents={state.camera ? hidden : 'auto'}><RoundButton id="camera" icon={state.camera ? 'camera' : 'cameraOff'} label={state.camera ? 'Stop camera' : 'Share camera'} off={!state.camera} onPress={() => { touch(); void call.toggleCamera(); }} /></Animated.View>
           <Animated.View style={off(state.sound)} pointerEvents={state.sound ? hidden : 'auto'}><RoundButton id="sound" icon={state.sound ? 'sound' : 'soundOff'} label={state.sound ? 'Turn sound off' : 'Turn sound on'} off={!state.sound} onPress={() => { touch(); call.toggleSound(); }} /></Animated.View>
-          {state.camera && <Animated.View style={faded} pointerEvents={hidden}><RoundButton id="flip" icon="flip" label="Switch between front and back camera" onPress={() => { touch(); call.flipCamera(); }} /></Animated.View>}
+          {state.camera && state.sending360 !== 'on' && <Animated.View style={faded} pointerEvents={hidden}><RoundButton id="flip" icon="flip" label="Switch between front and back camera" onPress={() => { touch(); call.flipCamera(); }} /></Animated.View>}
           <Animated.View style={faded} pointerEvents={hidden}><RoundButton id="hangup" icon="endCall" label="End call" size={60} fill={colors.end} onPress={room.endCall} /></Animated.View>
         </View>
       </View>
@@ -186,8 +187,11 @@ function PersonTile({ person }: { person: Person }) {
 
 const styles = StyleSheet.create({ small: { position: 'absolute', right: 20, width: 120, height: 150, borderRadius: 18, overflow: 'hidden', borderWidth: 2, borderColor: colors.go, backgroundColor: '#000' } });
 
+/** Who says where the 360 view looks: a room's call, or a phone on its own (DirectScreen). */
+export type Looking = Pick<Call, 'server' | 'aim' | 'drag' | 'pinch' | 'view' | 'touching' | 'screen' | 'glance' | 'findPeople'>;
+
 /** The 360 view with its fingers: one turns it, two zoom. Where it looks is worked out here, for both phones. */
-function Around({ call, around, sharp, top, main, onTouch }: Pick<Call['state'], 'sharp'> & { around: NonNullable<Call['state']['around']>; call: Call; top: number; /** Fills the screen, and takes fingers. */ main: boolean; onTouch: () => void }) {
+export function Around({ call, around, sharp, top, main, onTouch }: Pick<Call['state'], 'sharp'> & { around: NonNullable<Call['state']['around']>; call: Looking; top: number; /** Fills the screen, and takes fingers. */ main: boolean; onTouch: () => void }) {
   const view = useRef<PanoViewRef>(null);
   const [last, setLast] = useState<Numbers | null>(null);
   const [aim, setAim] = useState('');

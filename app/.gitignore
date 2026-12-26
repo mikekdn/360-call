@@ -5,3 +5,6 @@ node_modules/
 dist/
 expo-env.d.ts
 __pycache__/
+
+# The part that speaks to an Insta360 camera needs its maker's own files, which stay out of this public repository.
+/modules/x6-camera/

@@ -85,6 +85,8 @@ function showMenu(room: RoomModel) {
     { label: 'Ring everyone', press: close(room.ringEveryone) },
     ...(call && has360 ? [{ label: 'Viewpoints', press: () => void showViewpoints(room, call) }] : []),
     ...(call && has360 ? [{ label: call.state.following ? 'Stop following movement' : 'Follow movement', press: close(() => call.toggleFollowing()) }] : []),
+    ...(call?.canSend360 && call.state.sending360 !== 'starting' ? [call.state.sending360 === 'on' ? { label: 'Stop sending from the 360 camera', press: close(() => call.stop360()) } : { label: 'Send from the 360 camera', press: () => askFor360(call) }] : []),
+    ...(call?.state.sending360 === 'on' ? [{ label: call.state.locked ? 'Unlock the view' : 'Lock the view', press: close(() => call.toggleLock()) }] : []),
     ...(call ? [{ label: 'Sound comes out of…', press: showRoutes }, { label: 'Monitor alerts', press: () => showAlerts(call) }, { label: 'Take a snapshot', press: close(() => takeSnapshot(room)) }, { label: 'Child lock', press: close(() => room.set({ childLock: true, chatOnly: false })) }] : []),
     { label: 'Search messages', press: () => askSearch(room) },
     { label: 'Save the chat to a file', press: close(async () => { try { await shareText(`chat-${room.client.room}.txt`, await room.client.wholeChat()); } catch { room.say('The chat could not be saved.'); } }) },
@@ -99,6 +101,9 @@ function showMenu(room: RoomModel) {
     cards.set({ text: here + (!names ? 'Could not ask the server who is in the call.' : names.length ? `In the call: ${names.join(', ')}` : 'No one is in the call.') });
   });
 }
+
+const askFor360 = (call: Call) => cards.show({ title: 'Send from the 360 camera', text: call.canSend360 ?? '', choices: [
+  { label: 'Start', style: 'main', press: () => { cards.close(); void call.start360(); } }, cancel] });
 
 /** The menu goes first, so that it is not in the way. */
 async function takeSnapshot(room: RoomModel) {

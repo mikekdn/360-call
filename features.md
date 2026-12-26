@@ -85,7 +85,7 @@ Taken from the code on Dec 26, 2026. In the shared app, "yes" was seen working o
 | Sharp picture over the small one | web | yes | yes |
 | Recenter | web | yes | built |
 | Viewpoints (saved directions) | yes, camera phone | yes | built |
-| Lock the view | yes, camera phone | shows it | shows it |
+| Lock the view | yes, camera phone | shows it | shows it. As the camera phone: built |
 | Follow movement, with a smooth pan | yes, camera phone | no | built |
 | Stay with people, not with a television or a fan | yes, camera phone | no | built |
 
@@ -93,10 +93,12 @@ Taken from the code on Dec 26, 2026. In the shared app, "yes" was seen working o
 
 | Feature | Android | iPhone | Shared |
 | --- | --- | --- | --- |
-| By cable | yes | no: Insta360 offers only Wi-Fi and Bluetooth for iPhones | no |
-| Over the camera's Wi-Fi | no | no | no |
-| Sharp view cut where people look, size fits the connection | yes | no | no |
-| Baby cam by QR, without a server | yes | no | no |
+| By cable | yes | no: Insta360 offers only Wi-Fi and Bluetooth for iPhones | Android: written, see below |
+| Over the camera's Wi-Fi | no | no | iPhone: written, see below |
+| Sharp view cut where people look, size fits the connection | yes | no | built |
+| Baby cam by QR, without a server | yes | no | built: both phones need the shared app |
+
+The shared app sends from any 360 camera that `Camera360` in `app/src/call/sender360.ts` describes. The part that speaks to the X6 itself needs Insta360's own files, so it is not in this repository: a build that has it shows "Send from the 360 camera" in the room's menu, and one without it does not. It has not been built or tried with a camera yet.
 
 ## Phone to phone, alerts, settings
 

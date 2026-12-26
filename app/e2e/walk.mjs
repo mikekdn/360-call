@@ -23,7 +23,7 @@ const { sessionId } = await ask('POST', '/session', { capabilities: { alwaysMatc
   'appium:uiautomator2ServerLaunchTimeout': 90000, 'appium:adbExecTimeout': 90000,
 } : {
   platformName: 'iOS', 'appium:automationName': 'XCUITest', 'appium:bundleId': APP, 'appium:udid': device, 'appium:newCommandTimeout': 300,
-  'appium:autoAcceptAlerts': true, 'appium:waitForIdleTimeout': 0, 'appium:wdaLaunchTimeout': 400000, 'appium:usePrebuiltWDA': false,
+  'appium:autoAcceptAlerts': true, 'appium:waitForIdleTimeout': 0, 'appium:simulatorStartupTimeout': 480000, 'appium:wdaLaunchTimeout': 400000, 'appium:usePrebuiltWDA': false,
 } } });
 const here = `/session/${sessionId}`;
 
@@ -171,6 +171,33 @@ await step('share the camera', async () => {
   // What the others would see: a picture taken out of what the server gets.
   execFileSync('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y', '-rtsp_transport', 'tcp', '-i', 'rtsp://127.0.0.1:8654/x6-p2', '-frames:v', '1', `${out}/8-what-others-see.png`], { timeout: 30_000 });
   return `${said}; the server gets ${lanes}`;
+});
+const lanesOf = async (path) => {
+  const { items } = await (await fetch('http://127.0.0.1:9997/v3/paths/list')).json();
+  const one = items.find(({ name }) => name === path);
+  return JSON.stringify(one?.tracks ?? []);
+};
+// The test phone's own camera stands in for a 360 camera. (Apple's simulator has none.)
+if (android) await step('send from a 360 camera, with its sharp part', async () => {
+  await press('camera'); // (off again)
+  try { execFileSync('pkill', ['-f', '8654/x6(-v1)?$']); } catch { /* the drawn 360 camera had stopped */ }
+  await until('where', /360 camera: nobody/, 60);
+  await press('callMenu');
+  await tap('choice2');
+  await wait(500);
+  await tap('choice0');
+  await until('where', /360 camera: connected/, 60);
+  let lanes = '';
+  for (let n = 0; n < 90 && !/H264|VP8/.test(lanes); n++) { // (someone has to watch, or no sharp part is sent)
+    await fetch('http://127.0.0.1:8080/chat/x6?look=computer00', { method: 'POST', headers: { 'X-Call-Key': password, 'Content-Type': 'application/json' }, body: JSON.stringify({ name: 'Computer', tanH: 0.5, tanV: 1, yaw: 0.8, pitch: -0.3, ...(n ? {} : { claim: true }) }) });
+    await wait(1000);
+    lanes = await lanesOf('x6-v1');
+  }
+  await picture('8-sending-360');
+  const whole = await lanesOf('x6');
+  if (!/H264|VP8/.test(lanes) || !/H264|VP8/.test(whole)) throw new Error(`the server gets ${whole}, and of the sharp part ${lanes}`);
+  execFileSync('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y', '-rtsp_transport', 'tcp', '-i', 'rtsp://127.0.0.1:8654/x6-v1', '-frames:v', '1', `${out}/8-sharp.png`], { timeout: 30_000 });
+  return `the server gets ${whole}; ${execFileSync('python3', ['e2e/view.py', 'marker', `${out}/8-sharp.png`, '0.8', '-0.3'], { encoding: 'utf8' }).trim()}`;
 });
 await step('leave the call', async () => {
   await press('hangup');

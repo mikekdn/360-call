@@ -53,6 +53,9 @@ export type LooksState = {
   version: number;
   yaw: number;
   pitch: number;
+  /** What the sharp picture must reach to fill every viewer's screen. */
+  tanH?: number;
+  tanV?: number;
   viewers?: number;
   holder?: { id: string; name: string; kept?: boolean; locked?: boolean } | null;
 };

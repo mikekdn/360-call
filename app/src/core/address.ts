@@ -69,3 +69,6 @@ export const shareLink = (server: string, room: string, linkKey: string) =>
   `${server}${server.startsWith('https:') ? '/call/' : '/'}${linkKey ? `#k=${encodeURIComponent(linkKey)}` : `?room=${encodeURIComponent(room)}`}`;
 /** A server's address without the parts nobody types. */
 export const shownServer = (server: string) => server.replace(/^https:\/\//, '');
+
+/** A test phone, whose server is the computer that it runs on. */
+export const isTestServer = (server: string) => /^http:\/\/(10\.0\.2\.2|127\.0\.0\.1):/.test(server);
