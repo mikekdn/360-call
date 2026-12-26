@@ -1043,6 +1043,59 @@ const whoRooms = new Map(); // room -> Map(place -> { name, seen })
 const inCalls = new Map(); // room -> Map(caller id -> when last heard)
 const IN_CALL_MS = 12000;
 const inRooms = new Map(); // room -> Map(device id -> { seen, name }): chat screens that are open
+
+// "<name> left the room", a small notice in the chat beside "joined the room". It is written when
+// a device says it is out, or when it has been silent for LEFT_AFTER_MS, as a phone is that lost
+// its connection or its battery; a gap shorter than that is not told. An app may write the notice
+// itself: whichever comes second is dropped.
+const LEFT_AFTER_MS = 90000;
+const company = new Map(); // room -> Map(caller id -> { name, seen, away })
+const saidAs = new Map();  // madeBy of a device -> the name it last wrote under
+function stillHere(roomName, id, name) {
+  if (!id) return;
+  if (!company.has(roomName)) company.set(roomName, new Map());
+  const callers = company.get(roomName);
+  const caller = callers.get(id) || {};
+  // (The phone with the 360 camera gives no name here; it is known by what it wrote in the chat.)
+  caller.name = name || (id.startsWith('host-') && saidAs.get(id.slice(5))) || caller.name || '';
+  if (caller.away) tellRoom(roomName, caller.name, 'is back in the room');
+  caller.away = false;
+  caller.seen = Date.now();
+  callers.set(id, caller);
+}
+function hasLeft(roomName, id) {
+  const callers = company.get(roomName);
+  const caller = callers && callers.get(id);
+  if (!caller || caller.away) return;
+  caller.away = true;
+  // Someone who is in the call on another device too has not left.
+  if (![...callers.values()].some((other) => !other.away && other.name === caller.name)) tellRoom(roomName, caller.name, 'left the room');
+}
+function saidLast(room, name) {
+  const ends = ['joined the room', 'left the room', 'is back in the room'];
+  for (let i = room.messages.length - 1; i >= 0; i--) {
+    const m = room.messages[i];
+    const end = m.kind === 'info' && ends.find((words) => m.text === `${name} ${words}`);
+    if (end) return end;
+  }
+  return '';
+}
+function tellRoom(roomName, name, words) {
+  if (!name || !roomExists(roomName)) return;
+  const room = chatRoom(roomName);
+  if (saidLast(room, name) !== words) addMessage(roomName, room, { id: room.nextId++, name, text: `${name} ${words}`, size: 1, kind: 'info', time: Date.now() });
+}
+setInterval(() => {
+  const now = Date.now();
+  for (const [roomName, callers] of company) {
+    for (const [id, caller] of callers) {
+      if (now - caller.seen > LEFT_AFTER_MS) hasLeft(roomName, id);
+      if (now - caller.seen > 20 * LEFT_AFTER_MS) callers.delete(id);
+    }
+    if (!callers.size) company.delete(roomName);
+  }
+}, 5000).unref();
+
 function handleWho(req, roomName, query, reply) {
   if (!whoRooms.has(roomName)) whoRooms.set(roomName, new Map());
   const here = whoRooms.get(roomName);
@@ -1061,11 +1114,14 @@ function handleWho(req, roomName, query, reply) {
     // With "as=<name>" they also say who they are, so that everyone can be shown who is in the
     // room: "others" is the names of the rest of the call, one for each device, for whoever asks.
     const id = tidy(query.get('in'), 60);
-    if (id) callers.set(id, { seen: now, name: tidy(query.get('as'), 40) || (callers.get(id) || {}).name || '' });
+    if (id) {
+      callers.set(id, { seen: now, name: tidy(query.get('as'), 40) || (callers.get(id) || {}).name || '' });
+      stillHere(roomName, id, callers.get(id).name);
+    }
     // "out=<their id>" is said on leaving the call, so that the others' bar goes at once and
     // does not wait for the caller to be forgotten.
     const gone = tidy(query.get('out'), 60);
-    if (gone) callers.delete(gone);
+    if (gone) { callers.delete(gone); hasLeft(roomName, gone); company.get(roomName)?.delete(gone); }
     for (const [caller, one] of callers) if (now - one.seen > IN_CALL_MS) callers.delete(caller);
     const live = callers.size;
     const others = [...callers].filter(([caller]) => caller !== id).map(([, one]) => one.name || 'Someone');
@@ -1093,7 +1149,7 @@ function handleWho(req, roomName, query, reply) {
     let posted = {};
     try { posted = JSON.parse(body) || {}; } catch { /* no name */ }
     const name = tidy(posted.name, 40);
-    if (name) here.set(place, { name, seen: Date.now() });
+    if (name) { here.set(place, { name, seen: Date.now() }); stillHere(roomName, tidy(query.get('in'), 60), name); }
     answer();
   });
 }
@@ -1440,12 +1496,15 @@ function handleChat(req, res, roomName, query) {
       const name = tidy(posted && posted.name, 40) || 'Someone';
       if (!text) return reply(400, { error: 'empty' });
       if (isRemoved(roomName, posted.key)) return reply(403, { error: REMOVED });
+      // (The server has said so already; see hasLeft.)
+      if (posted.kind === 'info' && text === `${name} left the room` && saidLast(room, name) === 'left the room') return reply(200, { id: room.nextId - 1 });
       // A like can be sent larger by holding its button: size 1 is normal, 3 the largest.
       const size = Math.min(3, Math.max(1, Number(posted.size) || 1));
       const message = { id: room.nextId++, name, text, size, kind: posted.kind === 'info' ? 'info' : posted.kind === 'ring' ? 'ring' : 'chat', time: Date.now() };
       // (kind "ring" is someone calling the room: the others' phones and pages ring for it.)
       const by = madeBy(posted.key);
       if (by && message.kind !== 'info') message.by = by;
+      if (by) saidAs.set(by, name);
       // Sent: this device is no longer writing (the same person's other device still may be).
       room.typers = (room.typers || []).filter((typer) => !(typer.name === name && typer.by === by));
       if (room.typing && !room.typers.some((typer) => typer.name === name)) delete room.typing[name];
