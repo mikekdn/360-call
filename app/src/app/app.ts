@@ -4,6 +4,7 @@ import { ImageManipulator, SaveFormat } from 'expo-image-manipulator';
 import { readRoomLink, readServer, shownServer } from '../core/address';
 import { CallError, RoomClient } from '../core/client';
 import { log } from '../core/log';
+import { isOnline, type Online } from '../core/online';
 import type { ServerRoom, SignedIn } from '../core/models';
 import { Store } from '../core/store';
 import { LIKES } from '../core/words';
@@ -33,6 +34,8 @@ type AppState = Kept & {
   serverRooms: ServerRoom[];
   /** Whether this server takes signing in with Google. */
   googleServer: string;
+  /** Whether each server of this phone's rooms answers. */
+  online: Record<string, Online>;
   /** This person's own picture on this phone, and a number that changes with it. */
   face: string | null;
 };
@@ -152,12 +155,36 @@ class App extends Store<AppState> {
   /** Asks what the account may open now, then each room for its newest message and how many are unread. */
   refresh = async () => {
     const mine = ++this.looking;
+    void this.askOnline();
     await this.refreshAccount();
     for (const room of this.state.rooms) {
       if (mine !== this.looking) return;
       await this.look(room);
     }
   };
+  /** The servers of this phone's rooms, and the one that accounts and new rooms are on. */
+  get servers() { return [...new Set([this.home, ...this.state.rooms.map((room) => room.server)])].filter((one) => one !== null); }
+  private asked = 0;
+  private readonly knocking = new Map<string, Promise<void>>();
+  /** Asks each server whether it runs. (With no password or key: any answer will do.) */
+  askOnline = async () => {
+    // What was true before the phone slept, or before a long time in a room, may not be now.
+    if (Date.now() - this.asked > 60_000) this.set({ online: {} });
+    this.asked = Date.now();
+    await Promise.all(this.servers.map((server) => {
+      const asked = this.knocking.get(server) ?? this.knock(server).finally(() => this.knocking.delete(server));
+      this.knocking.set(server, asked);
+      return asked;
+    }));
+  };
+  private async knock(server: string) {
+    const client = new RoomClient(server, '-', '', '');
+    const now: Online = await isOnline(() => client.knock()) ? 'online' : 'offline';
+    if (this.state.online[server] === now) return;
+    log.note('server', now);
+    this.set({ online: { ...this.state.online, [server]: now } });
+  }
+
   private async look(room: SavedRoom) {
     const client = this.client(room);
     try {
@@ -419,4 +446,4 @@ class App extends Store<AppState> {
   };
 }
 
-export const app = new App({ rooms: [], name: '', server: '', account: null, marks: {}, faceSent: [], ready: false, news: {}, open: null, direct: null, scanning: false, managed: null, waiting: 0, serverRooms: [], googleServer: '', face: null });
+export const app = new App({ rooms: [], name: '', server: '', account: null, marks: {}, faceSent: [], ready: false, news: {}, open: null, direct: null, scanning: false, managed: null, waiting: 0, serverRooms: [], googleServer: '', online: {}, face: null });

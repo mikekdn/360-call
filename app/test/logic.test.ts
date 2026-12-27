@@ -5,6 +5,8 @@ import { readRoomLink, readServer } from '../src/core/address';
 import { addOlder, follow, load, rowsOf, staleNotices } from '../src/core/chatLog';
 import { LookAround, MotionAim, SharedLook } from '../src/core/look';
 import { FitSize } from '../src/core/fit';
+import { CallError } from '../src/core/client';
+import { isOnline, onlineLine } from '../src/core/online';
 import { mayLook, mayRestart } from '../src/core/updating';
 import { before } from '../e2e/undo-update.mjs';
 import { planSharp } from '../src/core/sharp';
@@ -258,4 +260,29 @@ test('undoing goes one update further back each time, and ends at the code as in
   assert.equal(before([newer]), 'installed');
   assert.equal(before([{ group: 'x', message: '', isRollBackToEmbedded: true }, newer]), null);
   assert.equal(before([]), null);
+});
+
+test('a server is online if it answers anything, and offline only after two tries', async () => {
+  const asked = (...answers: (CallError | null)[]) => { let times = 0; return { ask: async () => { const problem = answers[times++]; if (problem) throw problem; }, times: () => times }; };
+  const [lost, noOneBehind, refused, busy] = [new CallError('unreachable', ''), new CallError('server', '', 0, 502), new CallError('refused', '', 0, 401), new CallError('shutOut', '', 60, 429)];
+  const tries = async (...answers: (CallError | null)[]) => { const server = asked(...answers); return [await isOnline(server.ask, 1), server.times()]; };
+  assert.deepEqual(await tries(null), [true, 1]);
+  assert.deepEqual(await tries(refused), [true, 1]);
+  assert.deepEqual(await tries(busy), [true, 1]);
+  assert.deepEqual(await tries(lost, null), [true, 2]);
+  assert.deepEqual(await tries(lost, lost), [false, 2]);
+  assert.deepEqual(await tries(noOneBehind, noOneBehind), [false, 2]);
+});
+
+test('one line says how all servers are', () => {
+  const [a, b] = [{ name: 'a.example.org' }, { name: 'b.example.org' }];
+  const [on, off] = [{ is: 'online' as const }, { is: 'offline' as const }];
+  assert.equal(onlineLine([]), null);
+  assert.deepEqual(onlineLine([a]), { text: 'Checking the server…' });
+  assert.equal(onlineLine([{ ...a, ...on }])!.text, 'Server online');
+  assert.equal(onlineLine([{ ...a, ...off }])!.text, 'Server offline');
+  assert.equal(onlineLine([{ ...a, ...on }, b])!.is, undefined);
+  assert.equal(onlineLine([{ ...a, ...on }, { ...b, ...on }])!.text, 'Servers online');
+  assert.deepEqual(onlineLine([{ ...a, ...on }, { ...b, ...off }]), { is: 'offline', text: 'b.example.org offline' });
+  assert.equal(onlineLine([{ ...a, ...off }, { ...b, ...off }])!.text, '2 servers offline');
 });

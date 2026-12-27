@@ -7,6 +7,7 @@ import { Call, type Phone } from '../src/call/call';
 import { emptyLog, lastId, follow, load } from '../src/core/chatLog';
 import { CallError, RoomClient } from '../src/core/client';
 import { ACROSS, DOWN } from '../src/core/movement';
+import { isOnline } from '../src/core/online';
 
 const { CALL_TEST_SERVER: server = '', CALL_TEST_PASSWORD: password = '' } = process.env;
 const options = { skip: !server && 'no test server', timeout: 60_000 };
@@ -25,6 +26,12 @@ test('getting in', options, async () => {
   assert.equal((await client().peek(0, '')).title, 'x6');
   assert.equal(await why(client('one', '-').find('nowhere')), 'notFound');
   assert.equal((await client().whoAmI()).length, 16);
+});
+
+test('online or offline, asked without a password', options, async () => {
+  const stranger = (server: string) => new RoomClient(server, '-', '', '');
+  assert.equal(await isOnline(() => stranger(server).knock()), true);
+  assert.equal(await isOnline(() => stranger('http://127.0.0.1:9').knock(), 1), false); // (nothing listens there)
 });
 
 test('chat, both ways, while it is being followed', options, async () => {

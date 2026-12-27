@@ -52,6 +52,8 @@ export class RoomClient {
   async accountRooms(): Promise<ServerRoom[]> { return (await this.json<{ rooms: ServerRoom[] }>({ account: 1 })).rooms; }
   /** The server's Google client ID. Empty while signing in with Google is not set up there. */
   async googleClient(): Promise<string> { return (await this.json<{ clientId?: string }>({ google: 1 })).clientId ?? ''; }
+  /** The same small question, which needs no password, asked to find out whether the server answers at all. */
+  async knock() { await this.json({ google: 1 }, { timeout: 8 }); }
 
   // For the owner and admins.
 
