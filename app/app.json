@@ -1,8 +1,15 @@
 {
   "expo": {
     "name": "360 Call",
-    "slug": "call360",
-    "version": "0.3.0",
+    "slug": "calling-360",
+    "version": "0.4.0",
+    "runtimeVersion": "1",
+    "updates": {
+      "url": "https://u.expo.dev/ea025110-94c0-4750-812a-0d040169d405",
+      "requestHeaders": {
+        "expo-channel-name": "main"
+      }
+    },
     "orientation": "default",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "dark",
@@ -88,7 +95,13 @@
           "recordAudioAndroid": true
         }
       ],
-      "expo-background-task"
-    ]
+      "expo-background-task",
+      "expo-updates"
+    ],
+    "extra": {
+      "eas": {
+        "projectId": "ea025110-94c0-4750-812a-0d040169d405"
+      }
+    }
   }
 }

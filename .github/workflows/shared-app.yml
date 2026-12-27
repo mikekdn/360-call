@@ -1,8 +1,12 @@
 name: Shared app
 # Tests the shared app's code (app/) against a private copy of the server made on the spot, and builds
 # the app for both phones. Started by hand ("Run workflow"), it also walks through the app on test
-# phones, which takes long and needs luck with GitHub's computers. It holds no secret and signs nothing for a store. Pull requests from other
-# people's copies get a token that can only read, and "pull_request" (never "pull_request_target")
+# phones, which takes long and needs luck with GitHub's computers. It signs nothing for a store.
+#
+# On main, code that passed its tests also goes out as an update to the apps people have installed
+# (app/README.md, "Updates"). That last job alone sees a secret, EXPO_TOKEN, runs nothing of what a pull
+# request brings, and does nothing while there is no such secret. Pull requests from other people's
+# copies get no secret and a token that can only read, and "pull_request" (never "pull_request_target")
 # keeps it that way.
 on:
   pull_request:
@@ -34,13 +38,49 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with: { node-version: 22, cache: npm, cache-dependency-path: app/package-lock.json }
       - run: npm ci --no-audit --no-fund
-      - run: npm run check
+      - run: npm run check # (also whether app.json's runtimeVersion still fits the phone-level parts)
       - name: Test
         run: |
           (sudo apt-get update -q && sudo apt-get install -y -q ffmpeg) > /dev/null 2>&1
           CALL_TEST_PASSWORD=$(VIDEO=vp8 e2e/bed.sh "$RUNNER_TEMP/bed"); echo "::add-mask::$CALL_TEST_PASSWORD"
           export CALL_TEST_PASSWORD CALL_TEST_SERVER=http://127.0.0.1:8080
           npm test
+
+  pack:
+    name: Update, packed
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: code
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with: { node-version: 22, cache: npm, cache-dependency-path: app/package-lock.json }
+      - run: npm ci --no-audit --no-fund
+      - run: npx expo export --platform all --output-dir dist
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with: { name: update, path: app/dist, retention-days: 7 }
+
+  update:
+    name: Update, sent
+    needs: pack
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with: { node-version: 22, cache: npm, cache-dependency-path: app/package-lock.json }
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with: { name: update, path: app/dist }
+      - run: npm ci --no-audit --no-fund --ignore-scripts && npm install --global --no-audit --no-fund --ignore-scripts eas-cli@28.5.0
+      - name: Send
+        env:
+          EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
+        run: |
+          [ -n "$EXPO_TOKEN" ] || { echo "::notice::No update was sent: this repository has no secret EXPO_TOKEN."; exit 0; }
+          eas update --channel main --environment production --input-dir dist --skip-bundler --non-interactive --message "$(git log -1 --format='%h %s' | cut -c1-200)"
 
   android:
     name: Android

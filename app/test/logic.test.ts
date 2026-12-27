@@ -5,6 +5,8 @@ import { readRoomLink, readServer } from '../src/core/address';
 import { addOlder, follow, load, rowsOf, staleNotices } from '../src/core/chatLog';
 import { LookAround, MotionAim, SharedLook } from '../src/core/look';
 import { FitSize } from '../src/core/fit';
+import { mayLook, mayRestart } from '../src/core/updating';
+import { before } from '../e2e/undo-update.mjs';
 import { planSharp } from '../src/core/sharp';
 import { opens } from '../src/core/childLock';
 import { ACROSS, DOWN, Follower, isBlack, shortTurn, whereItMoves } from '../src/core/movement';
@@ -239,4 +241,21 @@ test('the log keeps secrets and addresses out, stays small and says repeats once
   for (let n = 0; n < 5000; n++) log.note('call', `line ${n}`);
   assert.ok(file.length < 70_000 && file.endsWith('line 4999\n'));
   assert.ok(file === `${log.text()}\n`);
+});
+
+test('an update is never fetched during a call, and a restart waits for the list of rooms', () => {
+  const [idle, inRoom, inCall, baby] = [{ call: false, room: false }, { call: false, room: true }, { call: true, room: true }, { call: true, room: false }];
+  assert.deepEqual([idle, inRoom, inCall, baby].map((busy) => mayLook(busy, 11 * 60_000)), [true, true, false, false]);
+  assert.equal(mayLook(idle, 60_000), false);
+  assert.deepEqual([idle, inRoom, inCall, baby].map(mayRestart), [true, false, false, false]);
+});
+
+test('undoing goes one update further back each time, and ends at the code as installed', () => {
+  const [newer, older] = [1, 2].map((one) => ({ group: `${one}`.repeat(8) + '-0000-4000-8000-000000000000', message: `"change ${one}" (1 hour ago)` }));
+  const back = { group: '3'.repeat(8) + '-0000-4000-8000-000000000000', message: `"Back to ${older.group}" (now)` };
+  assert.equal(before([newer, older]), older.group);
+  assert.equal(before([back, newer, older]), 'installed');
+  assert.equal(before([newer]), 'installed');
+  assert.equal(before([{ group: 'x', message: '', isRollBackToEmbedded: true }, newer]), null);
+  assert.equal(before([]), null);
 });

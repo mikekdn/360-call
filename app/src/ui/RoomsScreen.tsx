@@ -5,6 +5,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { app } from '../app/app';
 import { cards } from '../app/cards';
 import { idOf, type SavedRoom } from '../app/kept';
+import { restartToUpdate, useWaitingUpdate } from '../app/updates';
 import { readServer } from '../core/address';
 import { useStore } from '../core/store';
 import { AdminPage } from './AdminPage';
@@ -14,6 +15,7 @@ import { Settings } from './Settings';
 /** The rooms this phone has joined. */
 export function RoomsScreen({ onLog }: { onLog: () => void }) {
   const { rooms, news, account, managed, waiting, serverRooms } = useStore(app);
+  const update = useWaitingUpdate();
   const [settings, setSettings] = useState(false);
   const [managing, setManaging] = useState<SavedRoom | null>(null);
   const [asking, setAsking] = useState(false);
@@ -38,6 +40,7 @@ export function RoomsScreen({ onLog }: { onLog: () => void }) {
       <KeyboardAvoidingView behavior="padding" style={{ flex: 1 }}>
         <ScrollView keyboardShouldPersistTaps="handled" refreshControl={<RefreshControl refreshing={asking} onRefresh={refresh} tintColor="#fff" />}
           contentContainerStyle={{ paddingHorizontal: 16, paddingBottom: 24, gap: 8, width: '100%', maxWidth: 552, alignSelf: 'center' }}>
+          {update && <Pill id="update" label="A new version is ready. Tap to restart the app." tint={colors.blue} onPress={() => void restartToUpdate()} />}
           {!account && !rooms.length && <JoinCard />}
           <Words id="rooms" size={24} bold style={{ padding: 6 }}>Rooms</Words>
           {!rooms.length && <Words faint style={{ paddingHorizontal: 6 }}>{account ? 'No rooms have been set for this account yet.' : 'No rooms yet. Join one here, or sign in to see yours.'}</Words>}

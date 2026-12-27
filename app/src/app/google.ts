@@ -1,15 +1,19 @@
-import Constants from 'expo-constants';
 import * as Crypto from 'expo-crypto';
 import * as WebBrowser from 'expo-web-browser';
+import { requireOptionalNativeModule } from 'expo';
 import { Platform } from 'react-native';
-
 
 /**
  * Signing in with Google in the phone's own browser sheet. The app is known to Google by a client ID
  * of its own, put in when it is built (app.json, "extra"); the note Google signs is made out to the
  * server's client ID, which is the one the server checks for. Without one there is no such button.
+ *
+ * It is read from the installed app itself. Constants.expoConfig is the update's own once an update
+ * runs, and an update is made from the public code, which holds no client ID.
  */
-const ids = (Constants.expoConfig?.extra as { google?: { ios?: string; android?: string } } | undefined)?.google ?? {};
+const installed = requireOptionalNativeModule<{ manifest?: unknown }>('ExponentConstants')?.manifest;
+const settings = (typeof installed === 'string' ? JSON.parse(installed) : installed) as { extra?: { google?: { ios?: string; android?: string } } } | undefined;
+const ids = settings?.extra?.google ?? {};
 export const googleClient = (Platform.OS === 'ios' ? ids.ios : ids.android) ?? '';
 
 const random = () => Array.from(Crypto.getRandomValues(new Uint8Array(32)), (byte) => byte.toString(16).padStart(2, '0')).join('');

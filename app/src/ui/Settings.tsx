@@ -5,6 +5,7 @@ import { useEffect, useState } from 'react';
 import { AppState, Image, KeyboardAvoidingView, Linking, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 
 import { app } from '../app/app';
+import { running } from '../app/updates';
 import { readServer, shownServer } from '../core/address';
 import { useStore } from '../core/store';
 import { AdminPage } from './AdminPage';
@@ -77,7 +78,7 @@ export function Settings({ onClose, onLog }: { onClose: () => void; onLog: () =>
               {!!account && <Pill id="signOut" label="Sign out" bold tint={colors.end} onPress={app.signOut} />}
               <Pill id="log" label="Log, to send when something goes wrong" onPress={() => { close(); onLog(); }} />
               <Pill id="done" label="Done" bold tint={colors.go} onPress={close} />
-              <Words faint size={12} style={{ textAlign: 'center' }}>{`360 Call ${appVersion}`}</Words>
+              <Words faint size={12} style={{ textAlign: 'center' }}>{`360 Call ${appVersion}, ${running}`}</Words>
             </ScrollView>
           )}
         </Panel>

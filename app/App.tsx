@@ -7,6 +7,7 @@ import { app } from './src/app/app';
 import { listener } from './src/app/listener';
 import { lookLater } from './src/app/later';
 import { notices } from './src/app/notices';
+import { startUpdates } from './src/app/updates';
 import { useStore } from './src/core/store';
 import { CardLayer } from './src/ui/CardLayer';
 import { DirectScreen } from './src/ui/DirectScreen';
@@ -23,6 +24,7 @@ export default function App() {
   useEffect(() => {
     void app.readyOnce().then(() => { listener.start(); void lookLater(); });
     void notices.start();
+    startUpdates();
     const watch = AppState.addEventListener('change', (now) => { if (now === 'active') { notices.clear(); if (!app.state.open) void app.refresh(); } });
     return () => watch.remove();
   }, []);

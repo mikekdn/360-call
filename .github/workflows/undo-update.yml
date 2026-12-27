@@ -1,0 +1,33 @@
+name: Undo the last update
+# Takes the newest update of the installed apps back: they go to the one before it or, if there is none,
+# to the code they were installed with. Started by hand (Actions, "Undo the last update", "Run workflow").
+# It changes nothing in the code, so the next change on main goes out with everything main holds:
+# put right or take back what was wrong there first.
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: undo-update
+env:
+  CI: 1
+defaults:
+  run:
+    working-directory: app
+    shell: bash
+jobs:
+  undo:
+    name: Undo
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with: { node-version: 22, cache: npm, cache-dependency-path: app/package-lock.json }
+      - run: npm ci --no-audit --no-fund --ignore-scripts && npm install --global --no-audit --no-fund --ignore-scripts eas-cli@28.5.0
+      - name: Undo
+        env:
+          EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
+        run: node e2e/undo-update.mjs
