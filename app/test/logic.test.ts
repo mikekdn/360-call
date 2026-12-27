@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import { readRoomLink, readServer } from '../src/core/address';
 import { addOlder, follow, load, rowsOf, staleNotices } from '../src/core/chatLog';
 import { LookAround, MotionAim, SharedLook } from '../src/core/look';
-import { FitSize } from '../src/core/fit';
+import { fills, FitSize } from '../src/core/fit';
 import { CallError } from '../src/core/client';
 import { isOnline, onlineLine } from '../src/core/online';
 import { mayLook, mayRestart } from '../src/core/updating';
@@ -292,4 +292,14 @@ test('who else has the room open, in words', () => {
   assert.equal(hereToo([]), 'Only you are here');
   assert.equal(hereToo(['Ana']), 'Ana is here too');
   assert.equal(hereToo(['Ana', 'Sam', 'Jo']), 'Ana, Sam and Jo are here too');
+});
+
+test('a picture fills the screen unless that hides much of it', () => {
+  const [tall, side] = [412 / 915, 915 / 412];
+  assert.equal(fills(9 / 16, tall), true); // another phone, held the same way
+  assert.equal(fills(3 / 4, tall), false);
+  assert.equal(fills(16 / 9, tall), false);
+  assert.equal(fills(16 / 9, side), true);
+  assert.equal(fills(9 / 16, 390 / 844), true); // an iPhone
+  assert.deepEqual([fills(null, tall), fills(null, side)], [true, false]);
 });

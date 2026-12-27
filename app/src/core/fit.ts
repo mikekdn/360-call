@@ -32,3 +32,13 @@ export class FitSize {
     return this.sizes[this.step];
   }
 }
+
+/**
+ * Whether a picture fills the screen, with its edges cut off, or shows whole, with black bands. It
+ * fills while seven tenths of it or more stay in sight: a phone's picture on another phone held the
+ * same way. [shape] and [screen] are width by height; a shape not known yet is taken for a phone's.
+ */
+export function fills(shape: number | null, screen: number): boolean {
+  if (shape === null) return screen < 1;
+  return Math.min(shape / screen, screen / shape) >= 0.7;
+}

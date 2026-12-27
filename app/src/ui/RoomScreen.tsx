@@ -1,6 +1,6 @@
 import { File, Paths } from 'expo-file-system';
 import { useEffect } from 'react';
-import { BackHandler, KeyboardAvoidingView, Platform, Pressable, Share, StyleSheet, useWindowDimensions, View } from 'react-native';
+import { BackHandler, KeyboardAvoidingView, Pressable, Share, StyleSheet, useWindowDimensions, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { setSoundRoute, snapshot, soundRoutes } from '../../modules/pano-view';
@@ -21,8 +21,7 @@ import { MessageMenu } from './MessageMenu';
 /** A room: its chat with the two green call buttons above it, or its call. */
 export function RoomScreen({ room }: { room: RoomModel }) {
   const { width, height } = useWindowDimensions();
-  const inWindow = Platform.OS === 'android' && width < 260 && height < 400; // (the small window over other apps)
-  const { call, chatOnly: chatShown, live, inCall, around, status, menuFor, childLock } = useStore(room);
+  const { call, chatOnly, live, inCall, around, status, menuFor, childLock } = useStore(room);
   useStore(app); // (its title and like are kept there)
   const { title } = room.room;
   useEffect(() => {
@@ -34,7 +33,6 @@ export function RoomScreen({ room }: { room: RoomModel }) {
     return () => back.remove();
   }, [room]);
 
-  const chatOnly = chatShown && !(call && inWindow);
   const line = !call && inCall ? `In the call: ${inCall}` : around ? hereToo(around) : '';
   const wide = width > height;
   const round = { minHeight: wide ? 44 : 56, borderRadius: 28, paddingHorizontal: 12 };

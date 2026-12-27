@@ -10,6 +10,7 @@ import { useStore } from '../core/store';
 import { cards } from '../app/cards';
 import { Around, type Looking } from './CallScreen';
 import { QrCode } from './QrCode';
+import { RoundVideo } from './Video';
 import { colors, Field, Pill, RoundButton, Words } from './look';
 
 /** Between two phones each looks around the 360 picture for itself. */
@@ -41,7 +42,7 @@ export function DirectScreen({ call, onEnd }: { call: DirectCall; onEnd: () => v
       {around && (seen || sending360 === 'on') ? <Around call={look} around={around} sharp={null} top={0} main onTouch={() => {}} /> : theirs && seen && <RTCView streamURL={theirs.toURL()} objectFit="contain" style={StyleSheet.absoluteFill} />}
       <SafeAreaView style={{ flex: 1 }} pointerEvents="box-none">
         <KeyboardAvoidingView behavior="padding" pointerEvents="box-none" style={{ flex: 1, padding: 14, gap: 12 }}>
-          <View pointerEvents="none" style={{ minHeight: 40, alignItems: 'flex-end' }}>{mine && <RTCView streamURL={mine.toURL()} mirror zOrder={1} objectFit="cover" style={{ width: 120, height: 160, borderRadius: 16 }} />}</View>
+          <View pointerEvents="none" style={{ minHeight: 40, alignItems: 'flex-end' }}>{mine && <View style={{ width: 120, height: 160, borderRadius: 16, overflow: 'hidden' }}><RoundVideo url={mine.toURL()} mirror /></View>}</View>
           <View pointerEvents="box-none" style={{ flex: 1, alignItems: 'center', justifyContent: 'center', gap: 14 }}>
             {!!code && <Words id="code" bold size={40}>{`${code.slice(0, 3)} ${code.slice(3)}`}</Words>}
             {!!scan && <><QrCode text={scan} size={190} /><Words faint size={14} style={{ textAlign: 'center' }}>On the same Wi-Fi: press Join under Phone to Phone, then scan this.</Words></>}

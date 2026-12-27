@@ -11,7 +11,9 @@ import { app } from '../app/app';
 import type { RoomModel } from '../app/room';
 import type { Big, Call, Person } from '../call/call';
 import { isTestServer } from '../core/address';
+import { fills } from '../core/fit';
 import { useStore } from '../core/store';
+import { RoundVideo, WindowPicture } from './Video';
 import { Backdrop, colorOf, colors, Icon, Panel, Pill, RoundButton, Words } from './look';
 
 /** The test phones, whose server is the computer they run on, show some figures for the test to read. */
@@ -42,11 +44,17 @@ export function CallScreen({ room, call, small, onMenu, onInvite }: { room: Room
     return () => clearTimeout(fade);
   }, [touched, light, small]);
 
+  // Two taps on a flat picture: whole, with black bands, or filling the screen.
+  const [other, setOther] = useState(false);
+  const tapped = useRef(0);
+  const tap = () => { const now = Date.now(); if (now - tapped.current < 350) { setOther(!other); tapped.current = 0; } else tapped.current = now; touch(); };
+
   const has360 = !!state.around && state.link360 !== 'nobody' && !state.black360;
   const seen = state.people.filter((one) => one.seen);
   const can = (one: Big) => (one === 'around' ? has360 : one === 'me' ? !!state.mine : seen.some((person) => person.place === one));
   // The 360 camera fills the screen when there is one, then whoever shares a camera first, then this phone's own.
   const big: Big = state.chosen !== null && can(state.chosen) ? state.chosen : has360 ? 'around' : seen[0]?.place ?? (state.mine ? 'me' : null);
+  useEffect(() => setOther(false), [big]);
   const tiles: Exclude<Big, null>[] = small ? [] : [...(has360 && big !== 'around' ? ['around' as const] : []), ...state.people.map((one) => one.place).filter((place) => place !== big), ...(state.mine && big !== 'me' ? ['me' as const] : [])];
   const person = state.people.find((one) => one.place === big);
   const others = !!state.company || state.people.length > 0 || state.link360 === 'connected';
@@ -67,7 +75,7 @@ export function CallScreen({ room, call, small, onMenu, onInvite }: { room: Room
     <Pressable key={one} accessibilityRole="button" accessibilityLabel={one === 'around' ? 'The 360 camera' : one === 'me' ? 'Your camera' : state.people.find((p) => p.place === one)?.name || `Place ${one}`}
       onPress={() => { touch(); if (can(one)) call.enlarge(one); }} style={[size(one), { borderRadius: 16, overflow: 'hidden', backgroundColor: '#000' }]}>
       {one === 'around' ? <Around call={call} around={state.around!} sharp={null} top={0} main={false} onTouch={touch} />
-        : one === 'me' ? <><RTCView testID="mine" streamURL={state.mine!.toURL()} mirror={state.front} zOrder={1} objectFit="cover" style={{ flex: 1 }} /><Words size={12} bold style={styles.name}>You</Words></>
+        : one === 'me' ? <><RoundVideo id="mine" url={state.mine!.toURL()} mirror={state.front} /><Words size={12} bold style={styles.name}>You</Words></>
           : <PersonTile person={state.people.find((p) => p.place === one)!} />}
     </Pressable>
   );
@@ -80,17 +88,20 @@ export function CallScreen({ room, call, small, onMenu, onInvite }: { room: Room
   const blackWatch = state.around && state.black360 && (
     <View pointerEvents="none" style={{ position: 'absolute', width: 2, height: 2, opacity: 0 }}><Around call={call} around={state.around} sharp={null} top={0} main={false} onTouch={touch} /></View>
   );
-  if (Platform.OS === 'android' && width < 260 && height < 400) { // (that window)
-    return <View style={{ flex: 1, backgroundColor: '#000' }}>{blackWatch}<Picture call={call} big={big} person={person} others={others} top={0} main={false} onTouch={touch} tiny /></View>;
-  }
+  // On an iPhone the picture brings its small window itself, from behind the one that is seen.
+  const window = Platform.OS === 'ios' && flat && <RTCPIPView streamURL={flat.toURL()} objectFit="cover" iosPIP={{ enabled: true, startAutomatically: true, stopAutomatically: true, preferredSize: { width: 180, height: 240 } }}
+    style={small ? StyleSheet.absoluteFill : { position: 'absolute', left: width / 2 - 45, top: height / 2 - 60, width: 90, height: 120 }} />;
+  const inWindow = floats && <WindowPicture call={call} big={big} person={person} />;
 
   if (small) {
-    return (
+    return (<>
       <Pressable testID="smallCall" accessibilityRole="button" accessibilityLabel="Back to the call" onPress={() => room.showChat(false)} style={[styles.small, { top: edges.top + (wide ? 68 : 132) }]}>
         {blackWatch}
+        {window}
         <View pointerEvents="none" style={{ flex: 1 }}><Picture call={call} big={big} person={person} others={others} top={0} main={false} onTouch={touch} tiny /></View>
       </Pressable>
-    );
+      {inWindow}
+    </>);
   }
   if (state.dark) return <Dark call={call} />;
 
@@ -105,8 +116,8 @@ export function CallScreen({ room, call, small, onMenu, onInvite }: { room: Room
     <View style={{ flex: 1, backgroundColor: '#000' }}>
       <StatusBar style="light" hidden={!shown} />
       {blackWatch}
-      {Platform.OS === 'ios' && flat && <RTCPIPView streamURL={flat.toURL()} objectFit="cover" iosPIP={{ enabled: true, startAutomatically: true, stopAutomatically: true, preferredSize: { width: 180, height: 240 } }} style={{ position: 'absolute', left: width / 2 - 45, top: height / 2 - 60, width: 90, height: 120 }} />}
-      <Pressable style={StyleSheet.absoluteFill} onPress={touch} accessible={false}><Picture call={call} big={big} person={person} others={others} top={edges.top} main onTouch={touch} still={offerRing} /></Pressable>
+      {window}
+      <Pressable style={StyleSheet.absoluteFill} onPress={tap} accessible={false}><Picture call={call} big={big} person={person} others={others} top={edges.top} main onTouch={touch} still={offerRing} fill={fills(big === 'me' ? null : person?.shape ?? null, width / height) !== other} /></Pressable>
       {big === 'around' && !isTest(call) && <LookHint />}
 
       {lonely && <Floating top={edges.top + (wide ? 12 : 88)} right={edges.right + (wide ? 160 : 12)}>{tile(lonely)}</Floating>}
@@ -147,6 +158,7 @@ export function CallScreen({ room, call, small, onMenu, onInvite }: { room: Room
           <Animated.View style={faded} pointerEvents={hidden}><RoundButton id="hangup" icon="endCall" {...named('Leave')} label="Leave the call" size={big5} fill={colors.end} onPress={room.endCall} /></Animated.View>
         </View>
       </View>
+      {inWindow}
     </View>
   );
 }
@@ -186,11 +198,11 @@ function LookHint() {
 }
 
 /** What fills the screen, or the small picture over the chat. */
-function Picture({ call, big, person, others, top, main, onTouch, tiny, still }: { call: Call; big: Big; person?: Person; others: boolean; top: number; main: boolean; onTouch: () => void; tiny?: boolean; /** Something else says already that nobody is here. */ still?: boolean }) {
+function Picture({ call, big, person, others, top, main, onTouch, tiny, still, fill }: { call: Call; big: Big; person?: Person; others: boolean; top: number; main: boolean; onTouch: () => void; tiny?: boolean; /** Something else says already that nobody is here. */ still?: boolean; fill?: boolean }) {
   const { state } = call;
   if (big === 'around' && state.around) return <Around call={call} around={state.around} sharp={state.sharp} top={top} main={main} onTouch={onTouch} />;
-  if (big === 'me' && state.mine) return <RTCView streamURL={state.mine.toURL()} mirror={state.front} objectFit={tiny ? 'cover' : 'contain'} style={StyleSheet.absoluteFill} />;
-  if (person) return <RTCView testID="big" streamURL={person.stream.toURL()} objectFit={tiny ? 'cover' : 'contain'} style={StyleSheet.absoluteFill} />;
+  if (big === 'me' && state.mine) return <RTCView streamURL={state.mine.toURL()} mirror={state.front} objectFit={tiny || fill ? 'cover' : 'contain'} style={StyleSheet.absoluteFill} />;
+  if (person) return <RTCView testID="big" streamURL={person.stream.toURL()} objectFit={tiny || fill ? 'cover' : 'contain'} style={StyleSheet.absoluteFill} />;
   return (
     <View style={[StyleSheet.absoluteFill, { alignItems: 'center', justifyContent: 'center', padding: 8, gap: 10 }]}>
       <Backdrop />
@@ -229,17 +241,18 @@ function Floating({ top, right, children }: { top: number; right: number; childr
 
 /** Someone's picture, or the first letter of their name on their place's colour. The edge turns amber or red when they arrive badly. */
 function PersonTile({ person }: { person: Person }) {
+  const edge = person.quality === 'good' ? undefined : person.quality === 'poor' ? colors.end : colors.weak;
   const letter = person.name.trim().slice(0, 1).toUpperCase();
   return (
-    <View testID={`tile${person.place}`} style={{ flex: 1, backgroundColor: colorOf(person.place), alignItems: 'center', justifyContent: 'center' }}>
-      {person.seen ? <RTCView streamURL={person.stream.toURL()} zOrder={1} objectFit="cover" style={StyleSheet.absoluteFill} /> : letter ? <Words size={40} bold>{letter}</Words> : <Icon name="person" size={48} />}
+    <View testID={`tile${person.place}`} style={{ flex: 1, backgroundColor: person.seen ? undefined : colorOf(person.place), alignItems: 'center', justifyContent: 'center' }}>
+      {person.seen ? <RoundVideo url={person.stream.toURL()} frame={edge} /> : letter ? <Words size={40} bold>{letter}</Words> : <Icon name="person" size={48} />}
       <Words size={12} bold lines={1} style={styles.name}>{person.name || `Place ${person.place}`}</Words>
-      {person.quality !== 'good' && <View pointerEvents="none" style={[StyleSheet.absoluteFill, { borderWidth: 3, borderRadius: 16, borderColor: person.quality === 'poor' ? colors.end : colors.weak }]} />}
+      {edge && !person.seen && <View pointerEvents="none" style={[StyleSheet.absoluteFill, { borderWidth: 3, borderRadius: 16, borderColor: edge }]} />}
     </View>
   );
 }
 
-const styles = StyleSheet.create({ name: { position: 'absolute', left: 8, right: 8, bottom: 5, textShadowColor: '#000', textShadowRadius: 4 }, small: { position: 'absolute', right: 20, width: 120, height: 150, borderRadius: 18, overflow: 'hidden', borderWidth: 2, borderColor: colors.go, backgroundColor: '#000' } });
+const styles = StyleSheet.create({ name: { position: 'absolute', left: 10, right: 10, bottom: 8, textShadowColor: '#000', textShadowRadius: 4 }, small: { position: 'absolute', right: 20, width: 120, height: 150, borderRadius: 18, overflow: 'hidden', borderWidth: 2, borderColor: colors.go, backgroundColor: '#000' } });
 
 /** Who says where the 360 view looks: a room's call, or a phone on its own (DirectScreen). */
 export type Looking = Pick<Call, 'server' | 'aim' | 'drag' | 'pinch' | 'view' | 'touching' | 'screen' | 'glance' | 'findPeople'>;
