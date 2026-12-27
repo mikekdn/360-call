@@ -227,6 +227,10 @@ const GOOGLE_CLIENT = /^[0-9]+-[a-z0-9]+\.apps\.googleusercontent\.com$/;
 const googleClientId = () => {
   try { const kept = String(JSON.parse(fs.readFileSync(GOOGLE_FILE, 'utf8')).clientId || ''); return GOOGLE_CLIENT.test(kept) ? kept : ''; } catch { return ''; }
 };
+/** Whether the owner has said on the admin page that Google may send people back to /call/google (see handleGooglePage). */
+const googleForApp = () => {
+  try { return Boolean(googleClientId()) && JSON.parse(fs.readFileSync(GOOGLE_FILE, 'utf8')).app === true; } catch { return false; }
+};
 // The owner: the one Google address (google.json: adminEmail) whose sign-in may do what only the
 // owner may: open the admin page, see every room, create and manage rooms. Until that address
 // has signed in once, the home network keeps those rights (so the owner cannot be locked out
@@ -267,7 +271,7 @@ async function readGoogleToken(token, clientId, findKey = googleKey) {
       && (claims.iss === 'https://accounts.google.com' || claims.iss === 'accounts.google.com')
       && Number(claims.exp) > now && Number(claims.iat || 0) < now + 300
       && claims.sub && claims.email && claims.email_verified !== false && claims.email_verified !== 'false';
-    return good ? { sub: String(claims.sub), email: tidy(claims.email, 120), name: tidy(claims.name || claims.email, 60) } : null;
+    return good ? { nonce: String(claims.nonce || ''), sub: String(claims.sub), email: tidy(claims.email, 120), name: tidy(claims.name || claims.email, 60) } : null;
   } catch { return null; }
 }
 
@@ -352,12 +356,110 @@ function sendMail(to, subject, text) {
 const forgotBy = new Map(); // address -> times it asked for a password reset in the last hour
 const RESET_MS = 30 * 60 * 1000; // how long a reset link works
 
-/** The account requests: POST /chat/-?register=1 | signin=1 | gsignin=1 | signout=1, GET /chat/-?account=1 | google=1. */
+/** Signs in the person Google vouched for. The first time, that makes an account waiting for approval. A sign-in [before] this one (its hash) ends. Returns the new one's hash. */
+function signInPerson(person, req, reply, before = '') {
+  const key = `google:${person.sub}`;
+  if (!Object.prototype.hasOwnProperty.call(users, key)) {
+    if (Object.values(users).filter((user) => !user.approved).length >= USERS_PENDING_MAX) { reply(429, { error: 'Too many people are waiting to be approved. Try again later.' }); return ''; }
+    users[key] = { name: person.name, email: person.email, google: person.sub, approved: false, rooms: [], tokens: [], created: new Date().toISOString() };
+    saveUsers();
+    console.log(`Registration waiting for approval: ${person.name} (Google)`);
+  }
+  const user = users[key];
+  if (isOwnerUser(user) && !user.approved) { user.approved = true; console.log('The owner signed in with Google: admin rights now go with that sign-in, not the home network.'); }
+  if (!user.approved) { reply(403, { error: 'Your account is waiting to be approved. Sign in again once the owner has approved it.', pending: true }); return ''; }
+  if (before) user.tokens = (user.tokens || []).filter((hash) => hash !== before);
+  const token = signInDevice(user, req);
+  saveUsers();
+  reply(200, { name: user.name, key: `u.${token}`, rooms: roomsOfUser(user) });
+  return hashToken(token);
+}
+
+// "Sign in with Google" for the shared app (app/src/app/google.ts). Google does not sign anyone in
+// inside an app's own page, and an installed app may have no address that a browser can hand
+// something back to. So the app opens /call/google in the phone's browser and asks here how it went:
+//   GET  /call/google?app=<sign>   a page with the app's number on it; its button leads to Google
+//   POST /call/google              Google sends the person back here with its signed note
+//   POST /chat/-?gapp=1            the app shows its secret and is signed in; waits up to 25 s
+// <sign> is the SHA-256 of a secret that never leaves the app before that, so nobody else can
+// collect the sign-in. The number (from the sign) is for the person: a page someone else sent them
+// has a number their own app never showed.
+const GOOGLE_APP_MS = 10 * 60 * 1000; // how long a started sign-in is kept
+const GOOGLE_APP_MAX = 200;
+const GOOGLE_APP_EACH = 10; // started from one address
+const googleApps = new Map(); // sign -> { state, nonce, made, from, person, signedIn, waiting }
+const numberOf = (sign) => String(parseInt(sign.slice(0, 8), 16) % 10000).padStart(4, '0');
+/** This server's https address as the browser used it, or '' at home without https, where Google sends nobody back to. */
+const httpsSite = (req) => (cameFromOutside(req) && req.headers['x-forwarded-proto'] === 'https' && /^[a-z0-9.-]+(:\d+)?$/i.test(req.headers.host || '') ? `https://${req.headers.host}` : '');
+function handleGooglePage(req, res) {
+  const page = (status, title, text, link = '') => res.writeHead(status, {
+    'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer', 'X-Content-Type-Options': 'nosniff',
+    'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
+  }).end(`<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>360 Call</title>
+<style>body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#10142b;color:#fff;font:17px/1.5 system-ui,sans-serif}main{max-width:26em;padding:24px;text-align:center}h1{font-size:24px}b{font-size:44px;letter-spacing:.12em}a{display:inline-block;margin-top:12px;padding:12px 28px;border-radius:28px;background:#0a84ff;color:#fff;text-decoration:none;font-weight:600}</style>
+<main><h1>${title}</h1>${text}${link && `<a href="${link.replace(/&/g, '&amp;')}">Continue with Google</a>`}</main></html>`);
+  const now = Date.now();
+  for (const [sign, asked] of googleApps) if (now - asked.made > GOOGLE_APP_MS) googleApps.delete(sign);
+  const site = httpsSite(req);
+  if (!googleForApp() || !site) return page(404, 'Not set up', '<p>Signing in with Google is not set up for the app on this server.</p>');
+
+  if (req.method === 'GET') {
+    const sign = String(new URL(req.url, 'http://localhost').searchParams.get('app') || '');
+    if (!/^[0-9a-f]{64}$/.test(sign)) return page(400, 'Start in the app', '<p>Open 360 Call and press “Sign in with Google” there.</p>');
+    if (!googleApps.has(sign)) {
+      const from = callerOf(req);
+      if (googleApps.size >= GOOGLE_APP_MAX || [...googleApps.values()].filter((one) => one.from === from).length >= GOOGLE_APP_EACH) return page(503, 'Busy', '<p>Too many people are signing in just now. Try again in a few minutes.</p>');
+      googleApps.set(sign, { state: crypto.randomBytes(24).toString('base64url'), nonce: crypto.randomBytes(24).toString('base64url'), made: now, from, person: null, signedIn: '', waiting: new Set() });
+    }
+    const { state, nonce } = googleApps.get(sign);
+    return page(200, 'Sign in to 360 Call', `<p><b>${numberOf(sign)}</b></p><p>Go on only if 360 Call on this phone has just shown you this number. If someone sent you this page, close it.</p>`,
+      `https://accounts.google.com/o/oauth2/v2/auth?${new URLSearchParams({ client_id: googleClientId(), redirect_uri: `${site}/call/google`, response_type: 'id_token', response_mode: 'form_post', scope: 'openid email profile', state, nonce, prompt: 'select_account' })}`);
+  }
+  if (req.method !== 'POST') return res.writeHead(405).end();
+  let body = '';
+  req.on('data', (chunk) => { body += chunk; if (body.length > 16384) req.destroy(); });
+  req.on('error', () => {});
+  req.on('end', async () => {
+    const sent = new URLSearchParams(body);
+    const asked = [...googleApps.values()].find((one) => one.state === sent.get('state'));
+    if (!asked || asked.person) return page(400, 'Too late', '<p>That took too long. Go back to 360 Call and press “Sign in with Google” again.</p>');
+    const person = sent.get('error') ? null : await readGoogleToken(sent.get('id_token'), googleClientId());
+    if (!person || person.nonce !== asked.nonce) return page(400, 'Not signed in', '<p>Google did not confirm that sign-in. Go back to 360 Call and try again.</p>');
+    asked.person = person;
+    for (const wake of [...asked.waiting]) wake();
+    return page(200, 'Done', '<p>Close this page to go back to 360 Call.</p>');
+  });
+}
+/**
+ * The app asks how its sign-in went: {"waiting": true} while the person is still at it. An answer can
+ * get lost while the phone shows the browser, so the app may ask again; that ends the sign-in it missed.
+ */
+async function collectGoogle(req, reply) {
+  if (req.method !== 'POST') return reply(405, { error: 'not allowed' });
+  const secret = String((await readJson(req)).secret || '');
+  const sign = digest(secret).toString('hex');
+  const asked = /^[0-9a-f]{64}$/.test(secret) ? googleApps.get(sign) : null;
+  // (The page may not have been opened yet, which looks the same as one that is too old.)
+  if (!asked) return reply(200, { waiting: true, opened: false });
+  const send = () => {
+    if (!asked.person) return reply(200, { waiting: true, opened: true });
+    asked.signedIn = signInPerson(asked.person, req, reply, asked.signedIn);
+  };
+  if (asked.person) return send();
+  const wake = () => { clearTimeout(timer); asked.waiting.delete(wake); send(); };
+  const timer = setTimeout(wake, CHAT_WAIT_MS);
+  asked.waiting.add(wake);
+  req.socket.on('close', () => { clearTimeout(timer); asked.waiting.delete(wake); });
+}
+
+/** The account requests: POST /chat/-?register=1 | signin=1 | gsignin=1 | gapp=1 | signout=1, GET /chat/-?account=1 | google=1. */
 async function handleAccount(req, query, reply) {
   const outside = !fromThisPc(req);
   if (outside && shutOutFor(req)) return reply(429, { error: 'Too many wrong tries. Try again later.', wait: shutOutFor(req) });
   // Whether signing in with Google is on, and the client ID the page and app ask Google with.
-  if (query.has('google')) return reply(200, { clientId: googleClientId() });
+  // ("app": whether the shared app may send people to /call/google of this address.)
+  if (query.has('google')) return reply(200, { clientId: googleClientId(), app: googleForApp() && Boolean(httpsSite(req)) });
+  if (query.has('gapp')) return collectGoogle(req, reply);
   if (query.has('gsignin')) {
     if (req.method !== 'POST') return reply(405, { error: 'not allowed' });
     const clientId = googleClientId();
@@ -370,19 +472,7 @@ async function handleAccount(req, query, reply) {
     });
     const person = await readGoogleToken(sent.credential, clientId);
     if (!person) return reply(401, { error: 'Google did not confirm that sign-in. Try again.' });
-    const key = `google:${person.sub}`;
-    if (!Object.prototype.hasOwnProperty.call(users, key)) {
-      if (Object.values(users).filter((user) => !user.approved).length >= USERS_PENDING_MAX) return reply(429, { error: 'Too many people are waiting to be approved. Try again later.' });
-      users[key] = { name: person.name, email: person.email, google: person.sub, approved: false, rooms: [], tokens: [], created: new Date().toISOString() };
-      saveUsers();
-      console.log(`Registration waiting for approval: ${person.name} (Google)`);
-    }
-    const user = users[key];
-    if (isOwnerUser(user) && !user.approved) { user.approved = true; console.log('The owner signed in with Google: admin rights now go with that sign-in, not the home network.'); }
-    if (!user.approved) return reply(403, { error: 'Your account is waiting to be approved. Sign in again once the owner has approved it.', pending: true });
-    const token = signInDevice(user, req);
-    saveUsers();
-    return reply(200, { name: user.name, key: `u.${token}`, rooms: roomsOfUser(user) });
+    return signInPerson(person, req, reply);
   }
   if (query.has('account')) {
     const user = userOfKey(String(req.headers[KEY_HEADER] || ''));
@@ -1264,7 +1354,7 @@ function handleChat(req, res, roomName, query) {
     if (!found && guessing) noteWrong(req);
     return found ? reply(200, { room: found }) : reply(404, { error: 'no such link' });
   }
-  if (['register', 'signin', 'gsignin', 'google', 'signout', 'account', 'forgot', 'reset'].some((word) => query.has(word))) return handleAccount(req, query, reply);
+  if (['register', 'signin', 'gsignin', 'gapp', 'google', 'signout', 'account', 'forgot', 'reset'].some((word) => query.has(word))) return handleAccount(req, query, reply);
   if (query.has('kit')) return handleKit(req, res, query, reply);
   // Whether this page or phone may create and manage rooms: the owner's sign-in (see mayAdmin).
   // (Still called "home": it used to go by the home network, and older apps ask for it by that name.)
@@ -1824,7 +1914,7 @@ async function adminState(asker = '') { // asker: the hash of the asking admin's
     })(),
     rooms: [...shown.values()].sort((a, b) => a.name.localeCompare(b.name)),
     // Accounts: those waiting for approval first, then by name.
-    googleClientId: googleClientId(), ownerEmail: ownerEmail(), ownerReady: ownerReady(),
+    googleClientId: googleClientId(), googleApp: googleForApp(), ownerEmail: ownerEmail(), ownerReady: ownerReady(),
     mail: (() => {
       try { const kept = JSON.parse(fs.readFileSync(MAIL_FILE, 'utf8')) || {}; return { host: kept.host || '', port: kept.port || 465, user: kept.user || '', from: kept.from || '', ready: Boolean(mailSettings()) }; } catch { return { host: '', port: 465, user: '', from: '', ready: false }; }
     })(),
@@ -2060,7 +2150,9 @@ async function handleAdmin(req, res, urlPath) {
     if (adminEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(adminEmail)) return reply(400, { error: 'That is not an email address.' });
     // (Set once, when the server is set up: after the owner has signed in it is changed only in google.json on this PC.)
     if (adminEmail !== ownerEmail() && ownerReady()) return reply(400, { error: 'The owner is already set up and cannot be changed here.' });
-    fs.writeFileSync(GOOGLE_FILE, JSON.stringify({ clientId, adminEmail }, null, 2) + '\n');
+    // (Said for one client ID: another one needs its own address at Google.)
+    const app = Boolean(clientId) && (asked.app === undefined ? googleForApp() && clientId === googleClientId() : asked.app === true);
+    fs.writeFileSync(GOOGLE_FILE, JSON.stringify({ clientId, adminEmail, app }, null, 2) + '\n');
     return reply(200, {});
   }
   // The mail account that sends password-reset links. The password is kept (mail.json) and
@@ -2214,6 +2306,8 @@ function answer(req, res) {
     try { roomName = decodeURIComponent(roomName); } catch { /* keep it as sent */ }
     return handleChat(req, res, roomName, new URL(req.url, 'http://localhost').searchParams);
   }
+
+  if (/^(\/call)?\/google$/.test((req.url || '').split('?')[0])) return handleGooglePage(req, res);
 
   if (req.method !== 'GET' && req.method !== 'HEAD') {
     res.writeHead(405).end();

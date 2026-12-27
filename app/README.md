@@ -55,6 +55,20 @@ of rooms offers to restart at once. Settings and the log say which code runs.
   the installed app, so read such things from there (`src/app/google.ts`), not from
   `Constants.expoConfig`, which is the update's own.
 
+## Sign in with Google
+
+The button is always there; what it does depends on the server (`src/core/googleWay.ts`):
+
+- **On a page of the server**, `/call/google`, in the phone's browser. The app then collects the sign-in with
+  a secret that only it knows, so it needs no client ID and no link back into the app. The server's owner sets
+  it up once: on the admin page, under Accounts, the client ID ("Web application"); at Google, in that
+  client, the address the admin page shows as an authorized redirect URI; then "switch on for the app".
+- **With the app's own client ID** (`extra.google` in a private build), where the server has no such page yet
+  and both client IDs are in the same Google project.
+- Otherwise it says what is missing.
+
+`test/google.test.ts` goes through it against a copy of the server, with a stand-in for Google.
+
 ## The Insta360 X6
 
 `src/call/sender360.ts` sends the whole 360 picture and the sharp part of it from any camera that its

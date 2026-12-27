@@ -1,5 +1,5 @@
 import { log } from './log';
-import type { ChatMessage, ChatNews, LooksState, RoomPeek, RoomPeople, ServerRoom, SignedIn, Viewpoint } from './models';
+import type { ChatMessage, ChatNews, GoogleServer, LooksState, RoomPeek, RoomPeople, ServerRoom, SignedIn, Viewpoint } from './models';
 
 export type Refusal = 'refused' | 'shutOut' | 'notFound' | 'server' | 'unreachable' | 'cancelled';
 
@@ -50,8 +50,10 @@ export class RoomClient {
   signOut(token: string) { return this.json({ signout: 1 }, { post: { token } }); }
   /** The rooms the signed-in account may open now. Refused once it is signed out or gone. */
   async accountRooms(): Promise<ServerRoom[]> { return (await this.json<{ rooms: ServerRoom[] }>({ account: 1 })).rooms; }
-  /** The server's Google client ID. Empty while signing in with Google is not set up there. */
-  async googleClient(): Promise<string> { return (await this.json<{ clientId?: string }>({ google: 1 })).clientId ?? ''; }
+  /** The server's Google client ID, empty while signing in with Google is not set up there, and whether it has a page for the app to do it on. */
+  google() { return this.json<GoogleServer>({ google: 1 }, { timeout: 8 }); }
+  /** Whether the person has signed in on that page yet. Waits up to 25 seconds for it. */
+  collectGoogle(secret: string, signal?: AbortSignal) { return this.json<SignedIn | { waiting: true; opened: boolean }>({ gapp: 1 }, { post: { secret }, timeout: 45, signal }); }
   /** The same small question, which needs no password, asked to find out whether the server answers at all. */
   async knock() { await this.json({ google: 1 }, { timeout: 8 }); }
 

@@ -146,7 +146,7 @@ function JoinCard() {
         <Pill id="signIn" label="Sign in" style={{ flex: 1 }} onPress={app.askSignIn} />
         <Pill id="register" label="Register" style={{ flex: 1 }} onPress={app.askRegister} />
       </View>
-      {app.hasGoogle && <Pill id="google" label="Sign in with Google" onPress={() => void app.signInWithGoogle()} />}
+      <Pill id="google" label="Sign in with Google" onPress={app.signInWithGoogle} />
     </Panel>
   );
 }

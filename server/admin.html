@@ -486,6 +486,15 @@ function usersCard(state) {
   keep.onclick = () => { editing = false; send('google', { clientId: clientId.value.trim() }); };
   google.append(element('span', { className: 'label', textContent: `Sign in with Google: ${state.googleClientId ? 'on' : 'off (paste a client ID to switch it on)'}` }), clientId, keep);
   if (!onlyUsers) card.append(google);
+  // The shared app signs in on a page of this server that Google sends people back to, and Google only
+  // does that for an address the owner has added to the client there.
+  if (!onlyUsers && state.googleClientId && state.publicName) {
+    const back = element('button', { type: 'button', textContent: state.googleApp ? 'Switch off for the app' : 'I added it: switch on for the app' });
+    back.onclick = () => send('google', { app: !state.googleApp });
+    card.append(element('p', { className: 'dim', textContent: state.googleApp ? 'The app’s “Sign in with Google” is on.'
+      : 'The app’s “Sign in with Google” is off. In Google Cloud, open the client above, add this address under “Authorized redirect URIs” and save. Then switch it on here.' }),
+    ...(state.googleApp ? [] : [copyRow({ label: 'Address for Google', value: `https://${state.publicName}/call/google` })]), element('div', { className: 'row' }, back));
+  }
   // The mail account that sends password-reset links (its SMTP server, such as smtp.gmail.com
   // on port 465 with an app password). The password is typed here and never shown again.
   const mail = state.mail || {};

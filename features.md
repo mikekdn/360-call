@@ -28,7 +28,7 @@ Taken from the code on Dec 26, 2026. In the shared app, "yes" was seen working o
 | Feature | Android | iPhone | Shared |
 | --- | --- | --- | --- |
 | Sign in by name and password, register, forgot, sign out | yes | yes | built |
-| Sign in with Google | yes | yes | built, needs a client ID for each app |
+| Sign in with Google | yes | yes | built, on a page of the server; the owner switches it on (admin page) |
 | The account's rooms come and go by themselves | yes | yes | built |
 | Admin: accounts page, and managing a room | yes | yes | built |
 | A dot when accounts wait to be approved | yes | no | built |

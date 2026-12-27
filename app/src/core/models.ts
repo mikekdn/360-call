@@ -36,6 +36,8 @@ export type RoomPeek = { title: string; last?: { name: string; text: string; tim
 /** A room an account may open, or one the server's owner may manage. */
 export type ServerRoom = { name: string; title?: string; password?: string };
 export type SignedIn = { name: string; key: string; rooms: ServerRoom[] };
+/** What a server says about signing in with Google. (An older one says nothing of the app.) */
+export type GoogleServer = { clientId?: string; app?: boolean };
 /** A saved direction of the 360 view. */
 export type Viewpoint = { name: string; yaw: number; pitch: number };
 
