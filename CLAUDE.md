@@ -50,7 +50,8 @@ installed app by itself, as an update; `app/README.md`, "Updates", says how, and
 a change to `app/` goes through a pull request, not straight to `main`, and what an update can't bring
 (a library with Kotlin or Swift, our own Kotlin and Swift, permissions and other settings in
 `app.json`) needs `npm run native` and a new install. `npm run check` tells when that is so. Put such
-changes together, since each means a new TestFlight version and a new Android file.
+changes together, since each means a new TestFlight version and a new Android file (which the check puts
+on the Releases page).
 
 Tests run against a private copy of the server (`app/e2e/bed.sh` starts one), never against one that
 people use: joining and ringing reach everyone in a room.
