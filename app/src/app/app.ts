@@ -1,14 +1,17 @@
 import { File, Paths } from 'expo-file-system';
 import { ImageManipulator, SaveFormat } from 'expo-image-manipulator';
+import { AppState as Phone } from 'react-native';
 
 import { readRoomLink, readServer, shownServer } from '../core/address';
 import { CallError, RoomClient } from '../core/client';
+import { collect, googleWay, numberOf } from '../core/googleWay';
 import { log } from '../core/log';
+import { isOnline, type Online } from '../core/online';
 import type { ServerRoom, SignedIn } from '../core/models';
 import { Store } from '../core/store';
 import { LIKES } from '../core/words';
 import { cards } from './cards';
-import { googleClient, googleToken } from './google';
+import { closePage, googleClient, googlePage, googleToken, newSecret } from './google';
 import { deviceKey, dropSecret, firstRoom, idOf, keep, keepSecret, readDeviceKey, readKept, readSecrets, secret, type Kept, type SavedRoom } from './kept';
 import { DirectCall, readCode, readHostCode } from '../call/direct';
 import { phone, sameWifi } from '../../modules/pano-view';
@@ -31,13 +34,14 @@ type AppState = Kept & {
   waiting: number;
   /** Rooms that server shows this phone, joined or not. */
   serverRooms: ServerRoom[];
-  /** Whether this server takes signing in with Google. */
-  googleServer: string;
+  /** Whether each server of this phone's rooms answers. */
+  online: Record<string, Online>;
   /** This person's own picture on this phone, and a number that changes with it. */
   face: string | null;
 };
 
 const ACCOUNT = 'account';
+const GOOGLE = 'Sign in with Google';
 const secretOf = (id: string) => `room ${id}`;
 const words = (error: unknown, usual: string) => (error instanceof CallError ? error : new CallError('unreachable', '')).words(usual);
 const isEmail = (text: string) => /^[^\s@<>"',;]+@[^\s@<>"',;]+\.[^\s@<>"',;]+$/.test(text);
@@ -152,12 +156,36 @@ class App extends Store<AppState> {
   /** Asks what the account may open now, then each room for its newest message and how many are unread. */
   refresh = async () => {
     const mine = ++this.looking;
+    void this.askOnline();
     await this.refreshAccount();
     for (const room of this.state.rooms) {
       if (mine !== this.looking) return;
       await this.look(room);
     }
   };
+  /** The servers of this phone's rooms, and the one that accounts and new rooms are on. */
+  get servers() { return [...new Set([this.home, ...this.state.rooms.map((room) => room.server)])].filter((one) => one !== null); }
+  private asked = 0;
+  private readonly knocking = new Map<string, Promise<void>>();
+  /** Asks each server whether it runs. (With no password or key: any answer will do.) */
+  askOnline = async () => {
+    // What was true before the phone slept, or before a long time in a room, may not be now.
+    if (Date.now() - this.asked > 60_000) this.set({ online: {} });
+    this.asked = Date.now();
+    await Promise.all(this.servers.map((server) => {
+      const asked = this.knocking.get(server) ?? this.knock(server).finally(() => this.knocking.delete(server));
+      this.knocking.set(server, asked);
+      return asked;
+    }));
+  };
+  private async knock(server: string) {
+    const client = new RoomClient(server, '-', '', '');
+    const now: Online = await isOnline(() => client.knock()) ? 'online' : 'offline';
+    if (this.state.online[server] === now) return;
+    log.note('server', now);
+    this.set({ online: { ...this.state.online, [server]: now } });
+  }
+
   private async look(room: SavedRoom) {
     const client = this.client(room);
     try {
@@ -295,10 +323,8 @@ class App extends Store<AppState> {
         }
       }
     }
-    const [google, may] = await Promise.all([client.googleClient().catch(() => null), client.mayManage().catch(() => null)]);
-    if (server !== this.home) return;
-    if (google !== null) this.set({ googleServer: google });
-    if (may === null) return;
+    const may = await client.mayManage().catch(() => null);
+    if (server !== this.home || may === null) return;
     // Until its owner is set up, a server shows its rooms to phones on its own network.
     this.set({ managed: may.may ? server : null, waiting: may.waiting, serverRooms: may.may && !account ? await client.allRooms().catch(() => []) : [] });
   }
@@ -387,19 +413,47 @@ class App extends Store<AppState> {
       { label: 'Cancel', press: () => cards.close() },
     ] }));
 
-  /** Only where this app and the server both have a Google client ID. */
-  get hasGoogle() { return !!googleClient && !!this.state.googleServer; }
-  signInWithGoogle = async () => {
-    const server = this.home;
-    if (!server || !this.hasGoogle) return;
-    try {
-      const token = await googleToken(this.state.googleServer);
-      if (token) await this.signedIn(await this.office(server).signInWithGoogle(token), server);
-    } catch (error) {
-      log.note('account', `Google: ${error instanceof CallError ? error.why : (error as Error)?.message}`);
-      cards.tell('Sign in with Google', words(error, 'Google did not confirm that sign-in. Try again.'));
-    }
-  };
+  signInWithGoogle = () => this.needsServer((server) => {
+    cards.show({ title: GOOGLE, text: 'Asking the server…', choices: [{ label: 'Cancel', press: () => cards.close() }] });
+    const { id } = cards.state;
+    const cancelled = () => cards.state.id !== id || !cards.state.card;
+    void (async () => {
+      const office = this.office(server);
+      const asked = await office.google();
+      if (cancelled()) return;
+      const way = googleWay(asked, googleClient);
+      log.note('account', `Google: ${typeof way === 'string' ? way : 'not set up'}`);
+      if (typeof way !== 'string') return cards.tell(GOOGLE, way.missing);
+      if (way === 'page') return this.googleByPage(server, await newSecret());
+      const token = await googleToken(asked.clientId!);
+      if (token) await this.signedIn(await office.signInWithGoogle(token), server); else cards.close(id);
+    })().catch((error) => { if (!cancelled()) this.googleFailed(error); });
+  });
+  private googleFailed(error: unknown) {
+    log.note('account', `Google: ${error instanceof CallError ? error.why : (error as Error)?.message}`);
+    cards.tell(GOOGLE, words(error, 'Google did not confirm that sign-in. Try again.'));
+  }
+
+  /** On the server's own page in the phone's browser; meanwhile the app asks the server whether it is done. */
+  private googleByPage(server: string, { secret, sign }: { secret: string; sign: string }) {
+    const text = `Your number is ${numberOf(sign)}. A page of your server opens in the browser and shows the same number. Press "Continue with Google" there, and close the page when it says "Done".`;
+    const stop = new AbortController();
+    let asking = new AbortController();
+    const cancel = { label: 'Cancel', press: () => { stop.abort(); asking.abort(); cards.close(); } };
+    const open = () => void googlePage(server, sign).catch((error: Error) => { log.note('account', `Google page: ${error.message}`); cards.problem('This phone could not open its browser.'); });
+    const wait = async () => {
+      cards.show({ title: GOOGLE, text, canDismiss: false, choices: [{ label: 'Open the page again', press: open }, cancel] });
+      open();
+      // A request from before the browser was in front may be long dead, so coming back asks afresh.
+      const back = Phone.addEventListener('change', (state) => { if (state === 'active') asking.abort(); });
+      try {
+        const answer = await collect(() => { asking = new AbortController(); return this.office(server).collectGoogle(secret, asking.signal); }, stop.signal);
+        if (stop.signal.aborted) return;
+        if (answer) await this.signedIn(answer, server); else cards.tell(GOOGLE, 'That took too long. Try again.');
+      } catch (error) { this.googleFailed(error); } finally { back.remove(); await closePage(); }
+    };
+    cards.show({ title: GOOGLE, text, choices: [{ label: 'Open the page', style: 'main', press: () => void wait() }, cancel] });
+  }
 
   // Making rooms.
 
@@ -419,4 +473,4 @@ class App extends Store<AppState> {
   };
 }
 
-export const app = new App({ rooms: [], name: '', server: '', account: null, marks: {}, faceSent: [], ready: false, news: {}, open: null, direct: null, scanning: false, managed: null, waiting: 0, serverRooms: [], googleServer: '', face: null });
+export const app = new App({ rooms: [], name: '', server: '', account: null, marks: {}, faceSent: [], ready: false, news: {}, open: null, direct: null, scanning: false, managed: null, waiting: 0, serverRooms: [], online: {}, face: null });

@@ -30,7 +30,8 @@ belongs to a person's own build (app ID, team, client IDs, the answer about encr
 by that person's private build. (The Expo project's ID and address in `app.json` are no secret: every
 installed app asks there. The token that may send updates is one, `EXPO_TOKEN`, and is kept in GitHub's
 secrets only.) Client IDs go in `app.json` under `extra.google.ios` and
-`extra.google.android` there; without them the app shows no Google button.
+`extra.google.android` there. The app can do without them: it signs in with Google on a page of the server
+(`/call/google`), once the owner has switched that on there.
 
 ## Building and testing
 

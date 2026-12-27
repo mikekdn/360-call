@@ -6,7 +6,8 @@ import { app } from '../app/app';
 import { cards } from '../app/cards';
 import { idOf, type SavedRoom } from '../app/kept';
 import { restartToUpdate, useWaitingUpdate } from '../app/updates';
-import { readServer } from '../core/address';
+import { readServer, shownServer } from '../core/address';
+import { onlineLine } from '../core/online';
 import { useStore } from '../core/store';
 import { AdminPage } from './AdminPage';
 import { colors, Field, Panel, Pill, RoundButton, Words } from './look';
@@ -33,8 +34,9 @@ export function RoomsScreen({ onLog }: { onLog: () => void }) {
 
   return (
     <SafeAreaView style={{ flex: 1 }}>
-      <View style={{ flexDirection: 'row', justifyContent: 'space-between', padding: 12 }}>
+      <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 8, padding: 12 }}>
         <RoundButton id="settings" icon="tune" label={managed && waiting ? `Settings. ${waiting} waiting to be approved` : 'Settings'} badge={managed ? waiting : 0} size={44} onPress={() => setSettings(true)} />
+        <ServerSign />
         <RoundButton id="add" icon="add" label="Join a room" size={44} onPress={app.showAdd} />
       </View>
       <KeyboardAvoidingView behavior="padding" style={{ flex: 1 }}>
@@ -70,6 +72,32 @@ export function RoomsScreen({ onLog }: { onLog: () => void }) {
       )}
     </SafeAreaView>
   );
+}
+
+/** Whether the server answers, to see before trying to call. A tap says more. */
+function ServerSign() {
+  const { online } = useStore(app);
+  const line = onlineLine(app.servers.map((server) => ({ name: shownServer(server), is: online[server] })));
+  if (!line) return null;
+  return (
+    <Pressable testID="online" accessibilityRole="button" accessibilityLabel={`${line.text}. Tap for more.`} onPress={() => showServers()} hitSlop={8}
+      style={({ pressed }) => ({ flexShrink: 1, minHeight: 32, borderRadius: 16, paddingHorizontal: 14, backgroundColor: colors.glass, flexDirection: 'row', alignItems: 'center', gap: 8, opacity: pressed ? 0.7 : 1 })}>
+      <View style={{ width: 10, height: 10, borderRadius: 5, backgroundColor: line.is === 'online' ? colors.go : line.is === 'offline' ? colors.end : colors.faint }} />
+      <Words size={14} lines={1} style={{ flexShrink: 1 }}>{line.text}</Words>
+    </Pressable>
+  );
+}
+
+function showServers() {
+  const { online } = app.state;
+  const off = app.servers.some((server) => online[server] === 'offline');
+  cards.show({ title: app.servers.length === 1 ? 'Server' : 'Servers',
+    text: app.servers.map((server) => `${shownServer(server)}: ${online[server] ?? 'checking…'}`).join('\n')
+      + (off ? "\n\nOffline means that this phone gets no answer. The server's computer may be off, or this phone has no internet. Calls and chat work again once it answers." : ''),
+    choices: [
+      { label: 'Check again', press: () => cards.work(async () => { await app.askOnline(); showServers(); }) },
+      { label: 'Done', style: 'main', press: () => cards.close() },
+    ] });
 }
 
 function Row({ room, news, at, onMore }: { room: SavedRoom; news?: { last: string; unread: number; live: number }; at: number; onMore: () => void }) {
@@ -118,7 +146,7 @@ function JoinCard() {
         <Pill id="signIn" label="Sign in" style={{ flex: 1 }} onPress={app.askSignIn} />
         <Pill id="register" label="Register" style={{ flex: 1 }} onPress={app.askRegister} />
       </View>
-      {app.hasGoogle && <Pill id="google" label="Sign in with Google" onPress={() => void app.signInWithGoogle()} />}
+      <Pill id="google" label="Sign in with Google" onPress={app.signInWithGoogle} />
     </Panel>
   );
 }

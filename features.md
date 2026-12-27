@@ -28,7 +28,7 @@ Taken from the code on Dec 26, 2026. In the shared app, "yes" was seen working o
 | Feature | Android | iPhone | Shared |
 | --- | --- | --- | --- |
 | Sign in by name and password, register, forgot, sign out | yes | yes | built |
-| Sign in with Google | yes | yes | built, needs a client ID for each app |
+| Sign in with Google | yes | yes | built, on a page of the server; the owner switches it on (admin page) |
 | The account's rooms come and go by themselves | yes | yes | built |
 | Admin: accounts page, and managing a room | yes | yes | built |
 | A dot when accounts wait to be approved | yes | no | built |
@@ -116,6 +116,7 @@ The shared app sends from any 360 camera that `Camera360` in `app/src/call/sende
 | Notices of messages, joining and calls in the background | yes | part: a while only | Android: built, for every room. iPhone: built, a while only |
 | Notices on or off for each room | yes | yes | built |
 | Name, profile picture, server | yes | yes | built |
+| Shows whether the server is online | no | no | built |
 | Share the room's link | yes | yes | built |
 | App updates itself | yes | TestFlight | built, for what is written in TypeScript. New phone-level parts need TestFlight on the iPhone and, on Android, the new file from this repository's Releases page |
 | Log with a share button | no | no | yes |
