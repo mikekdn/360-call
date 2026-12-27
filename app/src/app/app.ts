@@ -1,3 +1,4 @@
+import * as Clipboard from 'expo-clipboard';
 import { File, Paths } from 'expo-file-system';
 import { ImageManipulator, SaveFormat } from 'expo-image-manipulator';
 import { AppState as Phone } from 'react-native';
@@ -69,9 +70,12 @@ class App extends Store<AppState> {
   /** Changes something that is kept between starts. */
   private change(change: Partial<Kept>) {
     this.set(change);
-    const { rooms, name, server, account, marks, faceSent } = this.state;
-    keep({ rooms, name, server, account, marks, faceSent });
+    const { rooms, name, server, account, marks, faceSent, lookedAround } = this.state;
+    keep({ rooms, name, server, account, marks, faceSent, lookedAround });
   }
+
+  /** This person knows how to turn the 360 view, and needs no hint any more. */
+  lookedAround = () => { if (!this.state.lookedAround) this.change({ lookedAround: true }); };
 
   // Rooms.
 
@@ -201,15 +205,27 @@ class App extends Store<AppState> {
   // Joining.
 
   showAdd = () => cards.show({ title: 'Join a room', choices: [
-    { label: "Paste a room's link", style: 'main', press: this.askLink },
+    { label: 'Paste my invite', style: 'main', press: this.pasteInvite },
     { label: 'Type its name and password', press: this.askRoom },
     ...(this.state.managed ? [{ label: 'Create a room', press: this.askNewRoom }] : []),
-  ] });
-
-  askLink = () => cards.show({ title: 'Join by link', text: "Copy the room's link, then paste it here.", inputs: [{ hint: 'https://…', longest: 1000 }], choices: [
-    { label: 'Join room', style: 'main', press: ([typed]) => cards.work(() => this.joinByLink(typed)) },
     { label: 'Cancel', press: () => cards.close() },
   ] });
+
+  /** Goes in with the link that was copied. Without one there, or if it does not work, there is a box to paste into. */
+  pasteInvite = async () => {
+    const copied = await Clipboard.getStringAsync().catch(() => '');
+    if (!readRoomLink(copied)) return this.askLink(copied.trim() ? 'What you copied last is not an invite.' : '');
+    const id = cards.show({ title: 'Opening your invite…', canDismiss: false, choices: [] });
+    const problem = await this.joinByLink(copied);
+    if (problem && cards.state.id === id) this.askLink(problem);
+  };
+  private askLink(problem: string) {
+    cards.show({ title: 'Paste your invite', text: 'Copy the link you were sent, then paste it here.', inputs: [{ hint: 'https://…', longest: 1000 }], choices: [
+      { label: 'Join room', style: 'main', press: ([typed]) => cards.work(() => this.joinByLink(typed)) },
+      { label: 'Cancel', press: () => cards.close() },
+    ] });
+    cards.problem(problem);
+  }
 
   private async joinByLink(text: string): Promise<string> {
     const link = readRoomLink(text);
@@ -473,4 +489,4 @@ class App extends Store<AppState> {
   };
 }
 
-export const app = new App({ rooms: [], name: '', server: '', account: null, marks: {}, faceSent: [], ready: false, news: {}, open: null, direct: null, scanning: false, managed: null, waiting: 0, serverRooms: [], online: {}, face: null });
+export const app = new App({ rooms: [], name: '', server: '', account: null, marks: {}, faceSent: [], lookedAround: false, ready: false, news: {}, open: null, direct: null, scanning: false, managed: null, waiting: 0, serverRooms: [], online: {}, face: null });

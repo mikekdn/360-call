@@ -117,6 +117,7 @@ async function checkView(name) {
 }
 
 await step('join a room by its name and password', async () => {
+  await tap('otherWays');
   await type('server', server);
   await type('room', 'x6');
   await type('password', password);
@@ -167,11 +168,11 @@ await step('the shared view follows someone else', async () => {
 });
 await step('follow movement (the square that blinks is at yaw 1.57)', async () => {
   await press('callMenu');
-  await tap('choice3');
+  await tap('follow');
   const said = await until('aim', /yaw (1\.[3-9]|-4\.[4-9])/, 50);
   await picture('6-movement');
   await press('callMenu');
-  await tap('choice3');
+  await tap('follow');
   return said;
 });
 await step('see and hear another person', async () => {
@@ -225,7 +226,7 @@ if (android) await step('send from a 360 camera, with its sharp part', async () 
   try { execFileSync('pkill', ['-f', '8654/x6(-v1)?$']); } catch { /* the drawn 360 camera had stopped */ }
   await until('where', /360 camera: nobody/, 60);
   await press('callMenu');
-  await tap('choice2');
+  await tap('choice0');
   await wait(500);
   await tap('choice0');
   await until('where', /360 camera: connected/, 60);

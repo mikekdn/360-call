@@ -52,12 +52,12 @@ export function DirectScreen({ call, onEnd }: { call: DirectCall; onEnd: () => v
             {lines.slice(-6).map((line) => <Words key={line.id} size={14} style={{ alignSelf: line.mine ? 'flex-end' : 'flex-start', borderRadius: 18, overflow: 'hidden', paddingHorizontal: 13, paddingVertical: 7, backgroundColor: line.mine ? colors.blue : '#3C4050' }}>{line.mine ? line.text : `${line.name}: ${line.text}`}</Words>)}
             <Field testID="directMessage" placeholder="Message" maxLength={2000} value={typed} onChangeText={setTyped} onSubmitEditing={send} submitBehavior="submit" returnKeyType="send" />
           </View>}
-          <View style={{ flexDirection: 'row', justifyContent: 'center', gap: 12 }}>
-            <RoundButton id="directTalk" icon={talking ? 'mic' : 'micOff'} label={talking ? 'Stop talking' : 'Talk'} off={!talking} onPress={() => void call.toggleTalking()} />
-            <RoundButton icon={camera ? 'camera' : 'cameraOff'} label={camera ? 'Stop camera' : 'Share camera'} off={!camera} onPress={() => void call.toggleCamera()} />
-            {!!call.canSend360 && sending360 !== 'starting' && <RoundButton id="direct360" icon="motion" label={sending360 === 'on' ? 'Stop the 360 camera' : 'Send from the 360 camera'} fill={sending360 === 'on' ? colors.blue : undefined} onPress={() => (sending360 === 'on' ? void call.stop360() : askFor360(call))} />}
-            {connected && <RoundButton icon="chat" label={chat ? 'Hide the chat' : 'Show the chat'} onPress={() => setChat(!chat)} />}
-            <RoundButton id="directEnd" icon="endCall" label="End the call" fill={colors.end} onPress={onEnd} />
+          <View style={{ flexDirection: 'row', justifyContent: 'center' }}>
+            <RoundButton id="directTalk" icon={talking ? 'mic' : 'micOff'} word={talking ? 'Mute' : 'Unmute'} style={{ width: 68 }} label={talking ? 'Stop talking' : 'Talk'} off={!talking} onPress={() => void call.toggleTalking()} />
+            <RoundButton icon={camera ? 'camera' : 'cameraOff'} word={camera ? 'Camera' : 'Camera off'} style={{ width: 68 }} label={camera ? 'Stop camera' : 'Share camera'} off={!camera} onPress={() => void call.toggleCamera()} />
+            {!!call.canSend360 && sending360 !== 'starting' && <RoundButton id="direct360" icon="motion" word="360 camera" style={{ width: 68 }} label={sending360 === 'on' ? 'Stop the 360 camera' : 'Send from the 360 camera'} fill={sending360 === 'on' ? colors.blue : undefined} onPress={() => (sending360 === 'on' ? void call.stop360() : askFor360(call))} />}
+            {connected && <RoundButton icon="chat" word="Chat" style={{ width: 68 }} label={chat ? 'Hide the chat' : 'Show the chat'} onPress={() => setChat(!chat)} />}
+            <RoundButton id="directEnd" icon="endCall" word="Leave" style={{ width: 68 }} label="End the call" fill={colors.end} onPress={onEnd} />
           </View>
         </KeyboardAvoidingView>
       </SafeAreaView>

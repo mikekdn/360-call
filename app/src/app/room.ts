@@ -292,8 +292,9 @@ export class RoomModel extends Store<RoomState> {
 
   // Ringing.
 
-  ringEveryone = async () => {
-    try { await this.client.say(`${this.name} is calling`, this.name, { kind: 'ring' }); this.say('Ringing everyone in the room…'); } catch { this.say('Message not sent: the server could not be reached.'); }
+  /** True if the server passed it on. Quietly: whoever asked says so itself. */
+  ringEveryone = async (quietly = false): Promise<boolean> => {
+    try { await this.client.say(`${this.name} is calling`, this.name, { kind: 'ring' }); if (!quietly) this.say('Ringing everyone in the room…'); return true; } catch { this.say('Message not sent: the server could not be reached.'); return false; }
   };
 
   private ring(message: ChatMessage) {

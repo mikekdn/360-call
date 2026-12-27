@@ -1,4 +1,5 @@
 import { Store } from '../core/store';
+import type { IconName } from '../ui/icons';
 
 export type Input = { hint: string; value?: string; longest?: number; secret?: boolean; email?: boolean };
 export type Choice = {
@@ -6,11 +7,15 @@ export type Choice = {
   /** main: green. danger: red. */
   style?: 'main' | 'danger';
   like?: string;
+  /** What is behind it, in a second line; it leads to a card of its own. */
+  more?: string;
   chosen?: boolean;
   press: (typed: string[]) => unknown;
 };
-/** A question or a menu in the middle of the screen. */
-export type Card = { title?: string; text?: string; inputs?: Input[]; choices: Choice[]; /** False: only a choice closes it. */ canDismiss?: boolean };
+/** A large square button with a picture. */
+export type Tile = { id: string; icon: IconName; label: string; on?: boolean; press: () => unknown };
+/** A question or a menu in the middle of the screen, or, with [tiles], at the bottom of it. */
+export type Card = { title?: string; text?: string; tiles?: Tile[]; inputs?: Input[]; choices: Choice[]; /** False: only a choice closes it. */ canDismiss?: boolean };
 
 class Cards extends Store<{ card: Card | null; id: number; problem: string; busy: boolean; text: string }> {
   show(card: Card): number {

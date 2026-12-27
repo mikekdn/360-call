@@ -11,11 +11,11 @@ import type { RoomModel } from '../app/room';
 import type { Call } from '../call/call';
 import { shareLink } from '../core/address';
 import { useStore } from '../core/store';
-import { LIKE_NAMES, LIKES, namesIn } from '../core/words';
+import { hereToo, LIKE_NAMES, LIKES, namesIn } from '../core/words';
 import { CallScreen } from './CallScreen';
 import { ChildLock } from './ChildLock';
 import { ChatView } from './ChatView';
-import { colors, Icon, Pill, RoundButton, Words } from './look';
+import { colors, Pill, RoundButton, Words } from './look';
 import { MessageMenu } from './MessageMenu';
 
 /** A room: its chat with the two green call buttons above it, or its call. */
@@ -35,7 +35,15 @@ export function RoomScreen({ room }: { room: RoomModel }) {
   }, [room]);
 
   const chatOnly = chatShown && !(call && inWindow);
-  const line = call || !inCall ? null : `In the call: ${inCall}`;
+  const line = !call && inCall ? `In the call: ${inCall}` : around ? hereToo(around) : '';
+  const wide = width > height;
+  const round = { minHeight: wide ? 44 : 56, borderRadius: 28, paddingHorizontal: 12 };
+  const buttons = call ? <Pill id="toCall" label="Back to the call" bold tint={colors.live} style={round} onPress={() => room.showChat(false)} /> : (
+    <View style={{ flexDirection: 'row', gap: 8 }}>
+      <Pill id="callVideo" icon="camera" label={live ? 'Join video call' : 'Start video call'} bold tint={colors.join} style={[round, !wide && { flex: 1.5 }]} onPress={() => room.join(true)} />
+      <Pill id="call" icon="call" label="Voice only" tint={colors.join} style={[round, !wide && { flex: 1 }]} onPress={() => room.join(false)} />
+    </View>
+  );
   return (
     <View style={{ flex: 1 }}>
       {chatOnly && (
@@ -43,30 +51,22 @@ export function RoomScreen({ room }: { room: RoomModel }) {
           <KeyboardAvoidingView behavior="padding" style={{ flex: 1, width: '100%', maxWidth: 780, alignSelf: 'center', padding: 8, gap: 8 }}>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
               {!call && <RoundButton id="back" icon="back" label="Back to the list of rooms" size={44} onPress={app.leaveScreen} />}
-              <Pressable testID="roomMenu" accessibilityRole="button" accessibilityLabel="This room: who is in the call, sharing and more" onPress={() => showMenu(room)}
-                style={{ flexShrink: 1, minHeight: 44, borderRadius: 22, paddingHorizontal: 18, justifyContent: 'center', backgroundColor: 'rgba(255, 255, 255, 0.3)' }}>
-                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-                  <Words id="title" bold size={16} lines={1} style={{ flexShrink: 1 }}>{title}</Words>
-                  {/* How many people have the room open, this one included. The names are in the menu. */}
-                  {around && <View accessibilityLabel={around.length ? `In this room now: you, ${around.join(', ')}` : 'Only you are here'} style={{ flexDirection: 'row', alignItems: 'center', gap: 2 }}>
-                    <Icon name="person" size={16} color={around.length ? '#7FE39A' : colors.faint} /><Words id="here" bold size={14} style={{ color: around.length ? '#7FE39A' : colors.faint }}>{around.length + 1}</Words></View>}
-                </View>
-                {!!line && <Words id="who" size={11} lines={1}>{line}</Words>}
+              <Pressable accessibilityRole="button" accessibilityLabel={`${title}. ${line}. Tap for the menu.`} onPress={() => showMenu(room)} style={{ flex: 1, minHeight: 44, paddingLeft: 4, justifyContent: 'center' }}>
+                <Words id="title" bold size={20} lines={1}>{title}</Words>
+                {/* The names are in the menu too, all of them. */}
+                {!!line && <Words id="who" size={13} lines={1} style={{ color: inCall || around?.length ? '#7FE39A' : colors.faint }}>{line}</Words>}
               </Pressable>
-              <View style={{ flex: 1 }} />
-              {call ? <Pill id="toCall" label="Back to the call" bold tint={colors.live} style={{ minHeight: 44 }} onPress={() => room.showChat(false)} /> : (
-                <View style={{ flexDirection: 'row', gap: 8, borderRadius: 26, padding: live ? 4 : 0, backgroundColor: live ? colors.live : undefined }}>
-                  <RoundButton id="callVideo" icon="camera" label="Join the call with voice and video" size={44} fill={colors.join} onPress={() => room.join(true)} />
-                  <RoundButton id="call" icon="call" label="Join the call with voice" size={44} fill={colors.join} onPress={() => room.join(false)} />
-                </View>
-              )}
+              {wide && buttons}
+              <Pill id="invite" icon="add" label="Invite" style={{ minHeight: 44, paddingHorizontal: 14 }} onPress={() => void shareRoom(room)} />
+              <RoundButton id="roomMenu" icon="more" label="This room: who is in the call, the chat and more" size={44} onPress={() => showMenu(room)} />
             </View>
+            {!wide && buttons}
             <ChatView room={room} />
           </KeyboardAvoidingView>
         </SafeAreaView>
       )}
       {/* The call stays while its chat fills the screen, as a small picture, so nothing of it is lost. */}
-      {call && <CallScreen room={room} call={call} small={chatOnly} onMenu={() => showMenu(room)} />}
+      {call && <CallScreen room={room} call={call} small={chatOnly} onMenu={() => showMenu(room)} onInvite={() => void shareRoom(room)} />}
       {!!status && <View pointerEvents="none" style={[StyleSheet.absoluteFill, { alignItems: 'center', justifyContent: 'flex-end', paddingBottom: 130 }]}><View style={{ borderRadius: 18, paddingHorizontal: 16, paddingVertical: 8, marginHorizontal: 20, backgroundColor: 'rgba(0, 0, 0, 0.65)' }}><Words id="said" size={14}>{status}</Words></View></View>}
       {menuFor && <MessageMenu room={room} message={menuFor} />}
       {call && childLock && <ChildLock onOpen={() => room.set({ childLock: false })} />}
@@ -76,23 +76,26 @@ export function RoomScreen({ room }: { room: RoomModel }) {
 
 const cancel = { label: 'Cancel', press: () => cards.close() };
 
+/** What is used most as large buttons, the rest in groups. */
 function showMenu(room: RoomModel) {
   const { call } = room.state;
-  const { has360 } = { has360: call?.state.link360 === 'connected' };
+  const has360 = call?.state.link360 === 'connected';
   const close = (then: () => unknown) => () => { cards.close(); void then(); };
-  const id = cards.show({ title: room.room.title, text: '…', choices: [
-    { label: 'Share the link to this room', press: close(() => shareRoom(room)) },
-    { label: 'Ring everyone', press: close(room.ringEveryone) },
-    ...(call && has360 ? [{ label: 'Viewpoints', press: () => void showViewpoints(room, call) }] : []),
-    ...(call && has360 ? [{ label: call.state.following ? 'Stop following movement' : 'Follow movement', press: close(() => call.toggleFollowing()) }] : []),
+  const id = cards.show({ title: room.room.title, text: '…', tiles: [
+    { id: 'share', icon: 'share', label: 'Invite', press: close(() => shareRoom(room)) },
+    { id: 'ring', icon: 'bell', label: 'Ring all', press: close(() => room.ringEveryone()) },
+    ...(call ? [
+      { id: 'snapshot', icon: 'photo' as const, label: 'Snapshot', press: close(() => takeSnapshot(room)) },
+      { id: 'speaker', icon: 'sound' as const, label: 'Speaker', press: showRoutes }] : []),
+    ...(call && has360 ? [
+      { id: 'spots', icon: 'recenter' as const, label: 'Saved views', press: () => void showViewpoints(room, call) },
+      { id: 'follow', icon: 'motion' as const, label: call.state.following ? 'Stop following' : 'Follow movement', on: call.state.following, press: close(() => call.toggleFollowing()) }] : []),
+  ], choices: [
     ...(call?.canSend360 && call.state.sending360 !== 'starting' ? [call.state.sending360 === 'on' ? { label: 'Stop sending from the 360 camera', press: close(() => call.stop360()) } : { label: 'Send from the 360 camera', press: () => askFor360(call) }] : []),
     ...(call?.state.sending360 === 'on' ? [{ label: call.state.locked ? 'Unlock the view' : 'Lock the view', press: close(() => call.toggleLock()) }] : []),
-    ...(call ? [{ label: 'Sound comes out of…', press: showRoutes }, { label: 'Monitor alerts', press: () => showAlerts(call) }, { label: 'Take a snapshot', press: close(() => takeSnapshot(room)) }, { label: 'Child lock', press: close(() => room.set({ childLock: true, chatOnly: false })) }] : []),
-    { label: 'Search messages', press: () => askSearch(room) },
-    { label: 'Save the chat to a file', press: close(async () => { try { await shareText(`chat-${room.client.room}.txt`, await room.client.wholeChat()); } catch { room.say('The chat could not be saved.'); } }) },
-    { label: 'Change the like button', press: () => chooseLike(room) },
-    { label: room.room.notify ? 'Turn notices off for this room' : 'Turn notices on for this room', press: close(() => app.update(room.id, { notify: !room.room.notify })) },
-    cancel,
+    { label: 'Chat', more: 'Search, save, like button, notices', press: () => showChatMenu(room) },
+    ...(call ? [{ label: 'Watch a room', more: 'Alerts, child lock, dark screen', press: () => showWatchMenu(room, call) }] : []),
+    { label: 'Close', press: () => cards.close() },
   ] });
   void room.client.people().then((people) => namesIn(people), () => null).then((names) => {
     if (cards.state.id !== id || !cards.state.card) return;
@@ -101,6 +104,22 @@ function showMenu(room: RoomModel) {
     cards.set({ text: here + (!names ? 'Could not ask the server who is in the call.' : names.length ? `In the call: ${names.join(', ')}` : 'No one is in the call.') });
   });
 }
+
+const showChatMenu = (room: RoomModel) => cards.show({ title: 'Chat', choices: [
+  { label: 'Search messages', press: () => askSearch(room) },
+  { label: 'Save the chat to a file', press: async () => { cards.close(); try { await shareText(`chat-${room.client.room}.txt`, await room.client.wholeChat()); } catch { room.say('The chat could not be saved.'); } } },
+  { label: 'Change the like button', press: () => chooseLike(room) },
+  { label: room.room.notify ? 'Turn notices off for this room' : 'Turn notices on for this room', press: () => { cards.close(); app.update(room.id, { notify: !room.room.notify }); } },
+  { label: 'Back', press: () => showMenu(room) },
+] });
+
+/** For a phone that is left to watch over somewhere, or that a child holds. */
+const showWatchMenu = (room: RoomModel, call: Call) => cards.show({ title: 'Watch a room', choices: [
+  { label: 'Monitor alerts', press: () => showAlerts(call) },
+  { label: 'Child lock', press: () => { cards.close(); room.set({ childLock: true, chatOnly: false }); } },
+  { label: 'Dark screen: the call keeps going', press: () => { cards.close(); room.showChat(false); call.setDark(true); } },
+  { label: 'Back', press: () => showMenu(room) },
+] });
 
 const askFor360 = (call: Call) => cards.show({ title: 'Send from the 360 camera', text: call.canSend360 ?? '', choices: [
   { label: 'Start', style: 'main', press: () => { cards.close(); void call.start360(); } }, cancel] });
@@ -154,9 +173,9 @@ function showAlerts(call: Call) {
 async function showViewpoints(room: RoomModel, call: Call) {
   const spots = await room.client.viewpoints().catch(() => null);
   if (!spots) return cards.problem('The server could not be reached.');
-  cards.show({ title: 'Viewpoints', text: spots.length ? 'A tap turns the view there, for everyone.' : 'No directions are saved yet.', choices: [
+  cards.show({ title: 'Saved views', text: spots.length ? 'A tap turns the view there, for everyone.' : 'No views are saved yet.', choices: [
     ...spots.map((spot) => ({ label: spot.name, press: () => { cards.close(); call.turnTo(spot); } })),
-    { label: 'Save where the view looks now', press: () => cards.show({ title: 'Save this direction', inputs: [{ hint: 'Name, such as door', longest: 30 }], choices: [
+    { label: 'Save where the view looks now', press: () => cards.show({ title: 'Save this view', inputs: [{ hint: 'Name, such as door', longest: 30 }], choices: [
       { label: 'Save', style: 'main', press: ([name]) => cards.work(async () => {
         if (!name) return 'Type a name for it.';
         try { await room.client.saveViewpoint({ name, ...call.aimNow }); } catch (problem) { return (problem as Error).message || 'It could not be saved.'; }

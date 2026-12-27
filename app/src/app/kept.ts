@@ -31,8 +31,10 @@ export type Kept = {
   marks: Record<string, string>;
   /** The servers that have this person's picture as it is now. */
   faceSent: string[];
+  /** Has turned a 360 view with a finger once. */
+  lookedAround: boolean;
 };
-const none: Kept = { rooms: [], name: '', server: '', account: null, marks: {}, faceSent: [] };
+const none: Kept = { rooms: [], name: '', server: '', account: null, marks: {}, faceSent: [], lookedAround: false };
 const place = () => new File(Paths.document, 'app.json');
 
 export function readKept(): Kept {
