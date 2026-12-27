@@ -45,6 +45,8 @@ of rooms offers to restart at once. Settings and the log say which code runs.
   phone-level parts, listed in `native.json`: libraries with Kotlin or Swift, `modules`, `plugins`, and
   the settings in `app.json`. When one changes, `npm run check` fails until `npm run native` has raised
   the number, and from then on updates reach only apps built and installed anew.
+- **The Android file:** each new number puts one on the repository's Releases page, named after the
+  version. Raise `version` in `app.json` along with the number, so that the files can be told apart.
 - **Undoing one:** on GitHub, Actions, "Undo the last update", "Run workflow". Phones go back to the
   update before, or to the code they were installed with. Then put `main` right, since the next change
   there goes out with everything it holds. An update that crashes as it starts, a phone mostly drops

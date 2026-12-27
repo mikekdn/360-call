@@ -5,9 +5,11 @@ name: Shared app
 #
 # On main, code that passed its tests also goes out as an update to the apps people have installed
 # (app/README.md, "Updates"). That last job alone sees a secret, EXPO_TOKEN, runs nothing of what a pull
-# request brings, and does nothing while there is no such secret. Pull requests from other people's
-# copies get no secret and a token that can only read, and "pull_request" (never "pull_request_target")
-# keeps it that way.
+# request brings, and does nothing while there is no such secret. When the phone-level parts have a new
+# number there, the finished Android app also goes on the repository's Releases page.
+#
+# Pull requests from other people's copies get no secret and a token that can only read, and
+# "pull_request" (never "pull_request_target") keeps it that way.
 on:
   pull_request:
     paths: ['app/**', 'server/**', 'viewer/**', '.github/workflows/shared-app.yml']
@@ -80,7 +82,8 @@ jobs:
           EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
         run: |
           [ -n "$EXPO_TOKEN" ] || { echo "::notice::No update was sent: this repository has no secret EXPO_TOKEN."; exit 0; }
-          eas update --channel main --environment production --input-dir dist --skip-bundler --non-interactive --message "$(git log -1 --format='%h %s' | cut -c1-200)"
+          eas update --channel main --environment production --input-dir dist --skip-bundler --non-interactive --message "$(git log -1 --format='%h %s' | cut -c1-200)" \
+            | grep -v 'EAS Dashboard' # (its address names the Expo account)
 
   android:
     name: Android
@@ -117,6 +120,32 @@ jobs:
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: always() && github.event_name == 'workflow_dispatch'
         with: { name: android-walk, path: '${{ runner.temp }}/out', retention-days: 7 }
+
+  # One file for each number of the phone-level parts ("runtimeVersion"): whatever else changes reaches
+  # installed apps as an update. To make a release anew, delete it with its tag and run "android" again.
+  release:
+    name: Android file, on the Releases page
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: [code, android]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write # (to make the release)
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with: { persist-credentials: false }
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with: { name: android-app, path: app/out }
+      - name: Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          parts=$(jq -r .expo.runtimeVersion app.json); version=$(jq -r .expo.version app.json); tag="android-$parts"
+          if gh release view "$tag" > /dev/null 2>&1; then echo "Nothing new to install: $tag is there."; exit 0; fi
+          mv out/app-release.apk "out/360-call-$version.apk"
+          gh release create "$tag" "out/360-call-$version.apk" --target "$GITHUB_SHA" --latest --title "360 Call $version for Android" \
+            --notes "Download 360-call-$version.apk on your Android phone and open it to install. It goes over the earlier version, and your rooms stay."
 
   iphone:
     name: iPhone
