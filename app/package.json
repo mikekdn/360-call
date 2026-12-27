@@ -1,6 +1,6 @@
 {
   "name": "call360",
-  "version": "0.2.0",
+  "version": "0.4.0",
   "main": "index.ts",
   "dependencies": {
     "@config-plugins/react-native-webrtc": "^15.0.2",
@@ -25,6 +25,7 @@
     "expo-sharing": "~57.0.27",
     "expo-status-bar": "~57.0.1",
     "expo-task-manager": "~57.0.24",
+    "expo-updates": "~57.0.29",
     "expo-video": "~57.0.5",
     "expo-web-browser": "~57.0.3",
     "qrcode": "^1.5.4",
@@ -45,10 +46,11 @@
   },
   "scripts": {
     "test": "node --import tsx --import ./test/setup.mjs --test test/*.test.ts",
-    "check": "tsc --noEmit",
+    "check": "tsc --noEmit && node e2e/native.mjs",
     "start": "expo start --dev-client",
     "android": "expo run:android",
-    "ios": "expo run:ios"
+    "ios": "expo run:ios",
+    "native": "node e2e/native.mjs write"
   },
   "private": true
 }

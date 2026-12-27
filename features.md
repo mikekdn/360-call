@@ -117,7 +117,7 @@ The shared app sends from any 360 camera that `Camera360` in `app/src/call/sende
 | Notices on or off for each room | yes | yes | built |
 | Name, profile picture, server | yes | yes | built |
 | Share the room's link | yes | yes | built |
-| App updates itself | yes | TestFlight | iPhone: TestFlight. Android: no, the server hands out one app only, the current one |
+| App updates itself | yes | TestFlight | built, for what is written in TypeScript. New phone-level parts need TestFlight on the iPhone and a new file on Android |
 | Log with a share button | no | no | yes |
 | Crash reports to the server | yes | no | built |
 

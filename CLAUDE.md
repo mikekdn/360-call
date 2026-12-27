@@ -27,7 +27,9 @@ It is public. That means no server address, room password, link key, account, AP
 Google client ID, Apple team or app ID of a person, and no file of Insta360's SDK. `.gitignore`
 covers the usual places. The shared app asks for the server and room on the phone; everything that
 belongs to a person's own build (app ID, team, client IDs, the answer about encryption) is put in
-by that person's private build. Client IDs go in `app.json` under `extra.google.ios` and
+by that person's private build. (The Expo project's ID and address in `app.json` are no secret: every
+installed app asks there. The token that may send updates is one, `EXPO_TOKEN`, and is kept in GitHub's
+secrets only.) Client IDs go in `app.json` under `extra.google.ios` and
 `extra.google.android` there; without them the app shows no Google button.
 
 ## Building and testing
@@ -40,9 +42,15 @@ by that person's private build. Client IDs go in `app.json` under `extra.google.
 | `server/` | nothing to build: `node server/serve-viewer.js 8080` | the shared app's server tests |
 
 GitHub builds `app/` for both phones on each pull request that touches it, the server or the web
-page, and walks through it on an emulator and a simulator (`.github/workflows/shared-app.yml`).
-That check holds no secret and signs nothing. Keep it on `pull_request`, never
-`pull_request_target`.
+page (`.github/workflows/shared-app.yml`). Trying it out is done on real phones. The check signs
+nothing, and uses no secret on a pull request. Keep it on `pull_request`, never `pull_request_target`.
+
+**What reaches `main` reaches the phones.** Once the tests pass there, the new `app/` goes to every
+installed app by itself, as an update; `app/README.md`, "Updates", says how, and how to undo one. So
+a change to `app/` goes through a pull request, not straight to `main`, and what an update can't bring
+(a library with Kotlin or Swift, our own Kotlin and Swift, permissions and other settings in
+`app.json`) needs `npm run native` and a new install. `npm run check` tells when that is so. Put such
+changes together, since each means a new TestFlight version and a new Android file.
 
 Tests run against a private copy of the server (`app/e2e/bed.sh` starts one), never against one that
 people use: joining and ringing reach everyone in a room.

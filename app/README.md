@@ -20,7 +20,8 @@ video call library and `modules/pano-view`; it needs a build of its own.
 
 ```
 npm ci
-npm run check && npm test      # types and logic
+npm run check && npm test      # types, phone-level parts and logic
+npm run native                 # after a change to those parts: raises their number
 npx expo run:android           # needs Android Studio's SDK and a phone or emulator
 npx expo run:ios               # needs a Mac with Xcode
 ```
@@ -31,6 +32,26 @@ people use. The app asks for a server, room and password; none is written in the
 
 The app ID in `app.json` is a placeholder. Put your own in your own build, not here. An Android build
 made here is signed with Expo's public test key, so it is for trying out only.
+
+## Updates
+
+An installed app takes new code by itself, through Expo's EAS Update. It looks for some when it starts
+and when it comes back on screen, but never during a call, and uses it from its next start. The list
+of rooms offers to restart at once. Settings and the log say which code runs.
+
+- **Going out:** whatever reaches `main` with its tests passed (`.github/workflows/shared-app.yml`,
+  jobs `pack` and `update`). It needs the secret `EXPO_TOKEN`; without it nothing is sent.
+- **Who gets it:** the apps whose `runtimeVersion` (`app.json`) is the same. That number stands for the
+  phone-level parts, listed in `native.json`: libraries with Kotlin or Swift, `modules`, `plugins`, and
+  the settings in `app.json`. When one changes, `npm run check` fails until `npm run native` has raised
+  the number, and from then on updates reach only apps built and installed anew.
+- **Undoing one:** on GitHub, Actions, "Undo the last update", "Run workflow". Phones go back to the
+  update before, or to the code they were installed with. Then put `main` right, since the next change
+  there goes out with everything it holds. An update that crashes as it starts, a phone mostly drops
+  by itself.
+- **What it carries:** public code only. What a private build puts in (client IDs, app ID) stays in
+  the installed app, so read such things from there (`src/app/google.ts`), not from
+  `Constants.expoConfig`, which is the update's own.
 
 ## The Insta360 X6
 
