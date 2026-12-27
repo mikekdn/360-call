@@ -1,7 +1,7 @@
 import { LinearGradient } from 'expo-linear-gradient';
 import { useRef, type ReactNode } from 'react';
 import { Pressable, StyleSheet, Text, TextInput, View, type StyleProp, type TextInputProps, type ViewStyle } from 'react-native';
-import Svg, { Defs, Path, RadialGradient, Rect, Stop } from 'react-native-svg';
+import Svg, { Circle, Defs, LinearGradient as SvgGradient, Path, RadialGradient, Rect, Stop } from 'react-native-svg';
 
 import { ICONS, LIKE_PATHS, type IconName } from './icons';
 
@@ -46,25 +46,42 @@ export function Like({ like, size = 24 }: { like: string; size?: number }) {
   );
 }
 
+/** The app's picture. (Drawn, so that it comes with an update; the one on the home screen comes with the app.) */
+export const Logo = ({ size }: { size: number }) => (
+  <Svg width={size} height={size} viewBox="0 0 1024 1024" pointerEvents="none">
+    <Defs><SvgGradient id="logo" x1="0" y1="0" x2="1" y2="1"><Stop offset="0" stopColor="#0A84FF" /><Stop offset="1" stopColor="#7B2FF7" /></SvgGradient></Defs>
+    <Rect width="1024" height="1024" rx="235" fill="url(#logo)" />
+    <Path fillRule="evenodd" fill="#fff" d="M743.3 434.0A292 292 0 1 1 600.0 290.7A142 142 0 0 0 743.3 434.0ZM328 556a150 150 0 1 0 300 0a150 150 0 1 0 -300 0Z" /><Circle cx="742" cy="292" r="100" fill="#4BE37A" />
+  </Svg>
+);
+
 type Press = { id?: string; onPress: () => void };
 
-/** A round button: a picture on a translucent disc, white with a dark picture when what it does is switched off. */
-export function RoundButton({ id, icon, label, onPress, size = 52, off, fill, badge = 0, style }: Press & { icon: IconName; label: string; size?: number; off?: boolean; fill?: string; badge?: number; style?: StyleProp<ViewStyle> }) {
+/**
+ * A round button: a picture on a translucent disc, white with a dark picture when what it does is switched off.
+ * [word]: what it is, below it, or beside it where there is no room below. [label] says more, for a screen reader.
+ */
+export function RoundButton({ id, icon, label, onPress, size = 52, off, fill, badge = 0, style, word, beside }: Press & { icon: IconName; label: string; size?: number; off?: boolean; fill?: string; badge?: number; style?: StyleProp<ViewStyle>; word?: string; beside?: boolean }) {
+  const disc: ViewStyle = { width: size, height: size, borderRadius: size / 2, backgroundColor: off ? '#fff' : fill ?? 'rgba(255, 255, 255, 0.3)' };
+  const picture = <>
+    <Icon name={icon} size={size * 0.47} color={off ? '#111' : '#fff'} />
+    {badge > 0 && <View style={styles.badge}><Text style={{ color: '#fff', fontSize: 12 }}>{badge > 99 ? '99+' : badge}</Text></View>}
+  </>;
   return (
     <Pressable testID={id} accessibilityRole="button" accessibilityLabel={label} onPress={onPress} hitSlop={4}
-      style={({ pressed }) => [styles.middle, { width: size, height: size, borderRadius: size / 2, backgroundColor: off ? '#fff' : fill ?? 'rgba(255, 255, 255, 0.3)', opacity: pressed ? 0.7 : 1 }, style]}>
-      <Icon name={icon} size={size * 0.47} color={off ? '#111' : '#fff'} />
-      {badge > 0 && <View style={styles.badge}><Text style={{ color: '#fff', fontSize: 12 }}>{badge > 99 ? '99+' : badge}</Text></View>}
+      style={({ pressed }) => [word ? { alignItems: 'center', gap: beside ? 8 : 4, flexDirection: beside ? 'row-reverse' : 'column' } : [styles.middle, disc], { opacity: pressed ? 0.7 : 1 }, style]}>
+      {word ? <><View style={[styles.middle, disc]}>{picture}</View><Text numberOfLines={1} maxFontSizeMultiplier={1.2} style={styles.word}>{word}</Text></> : picture}
     </Pressable>
   );
 }
 
 /** A wide rounded button with words. */
-export function Pill({ id, label, onPress, tint = colors.glass, bold, disabled, left, children, style }: Press & { label: string; tint?: string; bold?: boolean; disabled?: boolean; left?: boolean; children?: ReactNode; style?: StyleProp<ViewStyle> }) {
+export function Pill({ id, label, icon, onPress, tint = colors.glass, bold, disabled, left, children, style }: Press & { label: string; icon?: IconName; tint?: string; bold?: boolean; disabled?: boolean; left?: boolean; children?: ReactNode; style?: StyleProp<ViewStyle> }) {
   return (
     <Pressable testID={id} accessibilityRole="button" accessibilityLabel={label} onPress={onPress} disabled={disabled}
       style={({ pressed }) => [styles.pill, { backgroundColor: tint, opacity: disabled ? 0.4 : pressed ? 0.7 : 1, justifyContent: left ? 'flex-start' : 'center' }, style]}>
-      {children ?? <Text numberOfLines={2} style={{ color: '#fff', fontSize: 16, fontWeight: bold ? '600' : '400', textAlign: left ? 'left' : 'center' }}>{label}</Text>}
+      {!!icon && <View style={{ marginRight: 10 }}><Icon name={icon} size={22} /></View>}
+      {children ?? <Text numberOfLines={2} style={{ flexShrink: 1, color: '#fff', fontSize: 16, fontWeight: bold ? '600' : '400', textAlign: left ? 'left' : 'center' }}>{label}</Text>}
     </Pressable>
   );
 }
@@ -82,6 +99,7 @@ export const Words = ({ children, faint, id, size = 15, bold, style, lines }: { 
 const styles = StyleSheet.create({
   middle: { alignItems: 'center', justifyContent: 'center' },
   panel: { borderRadius: 28, borderWidth: 1, borderColor: colors.line, overflow: 'hidden' },
+  word: { color: '#fff', fontSize: 13, fontWeight: '700', textShadowColor: 'rgba(0, 0, 0, 0.8)', textShadowRadius: 5 },
   badge: { position: 'absolute', top: -3, right: -3, minWidth: 18, height: 18, borderRadius: 9, paddingHorizontal: 5, backgroundColor: '#FF3B30', alignItems: 'center', justifyContent: 'center' },
   pill: { minHeight: 48, borderRadius: 24, paddingHorizontal: 20, paddingVertical: 8, flexDirection: 'row', alignItems: 'center' },
   field: { minHeight: 48, borderRadius: 24, paddingHorizontal: 18, paddingVertical: 10, backgroundColor: colors.glass, color: '#fff', fontSize: 16 },

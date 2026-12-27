@@ -12,6 +12,7 @@ import { before } from '../e2e/undo-update.mjs';
 import { planSharp } from '../src/core/sharp';
 import { opens } from '../src/core/childLock';
 import { ACROSS, DOWN, Follower, isBlack, shortTurn, whereItMoves } from '../src/core/movement';
+import { hereToo } from '../src/core/words';
 
 const near = (a: number, b: number, by = 1e-6) => assert.ok(Math.abs(a - b) <= by, `${a} is not ${b}`);
 
@@ -285,4 +286,10 @@ test('one line says how all servers are', () => {
   assert.equal(onlineLine([{ ...a, ...on }, { ...b, ...on }])!.text, 'Servers online');
   assert.deepEqual(onlineLine([{ ...a, ...on }, { ...b, ...off }]), { is: 'offline', text: 'b.example.org offline' });
   assert.equal(onlineLine([{ ...a, ...off }, { ...b, ...off }])!.text, '2 servers offline');
+});
+
+test('who else has the room open, in words', () => {
+  assert.equal(hereToo([]), 'Only you are here');
+  assert.equal(hereToo(['Ana']), 'Ana is here too');
+  assert.equal(hereToo(['Ana', 'Sam', 'Jo']), 'Ana, Sam and Jo are here too');
 });

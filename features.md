@@ -15,12 +15,12 @@ Taken from the code on Dec 26, 2026. In the shared app, "yes" was seen working o
 | Feature | Android | iPhone | Shared |
 | --- | --- | --- | --- |
 | Join by server, room name and password | yes | yes | yes |
-| Join by a pasted link | no | yes | yes |
+| Join by a pasted link | no | yes | yes; "Paste my invite" takes it from what was copied (built) |
 | List of rooms, last message, unread count, "call in progress" | yes | yes | built |
 | Renamed or deleted rooms follow by themselves | yes | yes | built |
 | Leave a room | yes | yes | built |
 | Changed password asks again | no | yes | built |
-| How many people have the room open, beside its name | yes | no | built |
+| Who else has the room open, under its name | yes, how many | no | built |
 | Name change told in the chat | yes | yes | built |
 
 ## Accounts and admin
@@ -41,7 +41,6 @@ Taken from the code on Dec 26, 2026. In the shared app, "yes" was seen working o
 | Text, live, older messages on scrolling up | yes | yes | yes |
 | Someone joined or left the room | yes | yes | yes |
 | Only the latest notice about someone is shown | yes | no | built |
-| How many people have the room open, on its name | yes | no | built |
 | Reply, and jump to what is quoted | yes | yes | built |
 | Six reactions | yes | yes | built |
 | Edit, delete, copy, forward | yes | yes | built |
@@ -73,6 +72,8 @@ Taken from the code on Dec 26, 2026. In the shared app, "yes" was seen working o
 | Tile edge shows a weak connection | web | yes | built |
 | Chat during the call, the call as a small picture over it | yes | yes | built |
 | Ring everyone, answer or decline | yes | yes | built |
+| Alone in a call: ring everyone or invite, right there | no | no | built |
+| Names under the call's buttons, and a hint to drag | no | no | built |
 | Ringing over the lock screen | yes | no | Android: built. iPhone: a notice only |
 | Small window over other apps | yes | yes | built |
 | Call goes on with the screen off or locked | yes | yes | built |

@@ -47,6 +47,9 @@ export function company(names: string[], others: number): string {
   return list(parts);
 }
 
+/** Who else has the room open. */
+export const hereToo = (names: string[]) => (!names.length ? 'Only you are here' : `${list(names)} ${names.length === 1 ? 'is' : 'are'} here too`);
+
 /** A message cut into plain words and web addresses. */
 export function pieces(text: string): { text: string; link: boolean }[] {
   const found: { text: string; link: boolean }[] = [];
