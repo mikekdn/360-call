@@ -1,8 +1,8 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { AppState, Platform, StyleSheet, View } from 'react-native';
 import { RTCView } from 'react-native-webrtc';
 
-import { PanoView, type PanoViewRef } from '../../modules/pano-view';
+import { onSmallWindow, PanoView, type PanoViewRef } from '../../modules/pano-view';
 import type { Big, Call, Person } from '../call/call';
 
 /** How wide the frame has to be for a corner to lie under a curve of [ROUND]: 0.3 times that. */
@@ -35,19 +35,20 @@ const DOT = 2;
 
 /**
  * Android's small window over other apps is the whole app made small, so the call's picture has to
- * cover the rest there. The app cannot switch to it at that moment: React Native puts nothing new on
- * the screen while the app is not in front, which is what it counts as then. Only sizes are still
- * worked out again. So the picture is always there, a dot in the screen's corner, and the sizes
- * alone make it fill the window: the spacer leaves it no room in its row until the row is too narrow
- * for both. Then the picture gets a row to itself, above the spacer's.
+ * cover the rest there. It is always there, as a dot in the screen's corner, and the sizes alone make
+ * it fill a narrow window: the spacer leaves it no room in its row until the row is too narrow for
+ * both, and then the picture gets a row to itself, above the spacer's. So it is right from the first
+ * moment, before the app hears of the window. Once it has, that settles it, also for a wide window.
  */
 export function WindowPicture({ call, big, person }: { call: Call; big: Big; person?: Person }) {
-  if (Platform.OS !== 'android') return null;
   const { state } = call;
+  const [open, setOpen] = useState(false);
+  useEffect(() => { const hearing = Platform.OS === 'android' ? onSmallWindow(setOpen) : null; return () => hearing?.remove(); }, []);
   const flat = person?.seen ? person.stream : null;
+  if (Platform.OS !== 'android') return null;
   return (
     <View pointerEvents="none" collapsable={false} importantForAccessibility="no-hide-descendants" style={styles.rows}>
-      <View collapsable={false} style={styles.spacer} />
+      <View collapsable={false} style={[styles.spacer, open && { flexBasis: '100%' }]} />
       {big === 'around' && state.around ? <View collapsable={false} style={[styles.picture, { overflow: 'hidden', backgroundColor: '#000' }]}><StillAround call={call} /></View>
         : flat && <RTCView streamURL={flat.toURL()} zOrder={2} objectFit="cover" style={[styles.picture, { minWidth: DOT }]} />}
     </View>

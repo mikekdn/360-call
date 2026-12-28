@@ -31,7 +31,7 @@ for (const file of [...under('modules'), ...under('plugins')]) if (!/\.tsx?$/.te
 // The settings, without those an update may change or that only say where updates come from.
 const { version, slug, owner, extra, runtimeVersion, updates, ...settings } = json('app.json').expo;
 parts['app.json'] = hash(JSON.stringify(settings));
-for (const file of [settings.icon, settings.android.adaptiveIcon.foregroundImage]) parts[file.replace('./', '')] = mark(file);
+for (const [, file] of JSON.stringify(settings).matchAll(/"\.\/(assets\/[^"]+)"/g)) parts[file] = mark(file);
 
 const before = json('native.json');
 const changed = [...new Set([...Object.keys(before.parts), ...Object.keys(parts)])].filter((name) => before.parts[name] !== parts[name]).sort();

@@ -30,7 +30,7 @@ type Props = ViewProps & {
 };
 
 type Back = { x: number; y: number; z: number };
-declare class PanoModule extends NativeModule<{ onMotion(back: Back): void; onOpened(by: Opened): void; onWifiAnswer(by: { answer: string }): void }> {
+declare class PanoModule extends NativeModule<{ onMotion(back: Back): void; onOpened(by: Opened): void; onWifiAnswer(by: { answer: string }): void; onSmallWindow(now: { on: boolean }): void }> {
   startSound(): void;
   stopSound(): void;
   startMotion(): void;
@@ -124,6 +124,8 @@ export const soundRoutes = () => native.soundRoutes();
 export const setSoundRoute = (id: string) => native.setSoundRoute(id);
 /** While on, leaving the app keeps the call's picture in a small window over the other apps (Android). */
 export const smallWindow = (on: boolean) => native.smallWindow(on);
+/** Tells when that window opens and closes (Android). */
+export const onSmallWindow = (hear: (on: boolean) => void) => native.addListener('onSmallWindow', ({ on }) => hear(on));
 export const lastEnds = () => native.lastEnds();
 
 /** Two phones on one Wi-Fi swapping what a call needs to begin, with no server. */
