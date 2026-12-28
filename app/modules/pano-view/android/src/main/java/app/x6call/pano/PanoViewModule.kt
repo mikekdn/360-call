@@ -10,12 +10,21 @@ import android.hardware.SensorManager
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.util.Rational
+import androidx.activity.ComponentActivity
+import androidx.core.app.PictureInPictureModeChangedInfo
+import androidx.core.util.Consumer
+import androidx.lifecycle.Lifecycle
 import com.facebook.react.bridge.Arguments
+import com.facebook.react.bridge.LifecycleEventListener
 import com.facebook.react.bridge.ReactContext
 import com.facebook.react.bridge.UiThreadUtil
 import com.facebook.react.jstasks.HeadlessJsTaskConfig
 import com.facebook.react.jstasks.HeadlessJsTaskContext
+import com.facebook.react.uimanager.UIManagerHelper
+import com.facebook.react.uimanager.common.UIManagerType
 import com.oney.WebRTCModule.OwnPicture
 import com.oney.WebRTCModule.WebRTCModule
 import expo.modules.kotlin.Promise
@@ -25,6 +34,7 @@ import expo.modules.kotlin.modules.ModuleDefinition
 import expo.modules.kotlin.records.Field
 import expo.modules.kotlin.records.Record
 import org.webrtc.VideoTrack
+import java.lang.ref.WeakReference
 
 /** Which picture to draw: the connection it came in on (react-native-webrtc's number) and the track's id. */
 class TrackRef : Record {
@@ -40,7 +50,7 @@ class PanoViewModule : Module() {
 
     override fun definition() = ModuleDefinition {
         Name("PanoView")
-        Events("onMotion", "onOpened", "onWifiAnswer")
+        Events("onMotion", "onOpened", "onWifiAnswer", "onSmallWindow")
 
         Function("startSound") { startSound() }
         Function("stopSound") { stopSound() }
@@ -72,7 +82,9 @@ class PanoViewModule : Module() {
         AsyncFunction("snapshot") { path: String, promise: Promise -> activity?.let { Snapshot.take(it, path) { taken -> promise.resolve(taken) } } ?: promise.resolve(false) }
         Function("smallWindow") { on: Boolean -> smallWindow(on) }
         OnUserLeavesActivity { if (floats && Build.VERSION.SDK_INT < 31) runCatching { activity?.enterPictureInPictureMode(windowShape(false)) } }
+        OnActivityEntersBackground { keepDrawing() }
         OnDestroy {
+            watched?.get()?.removeOnPictureInPictureModeChangedListener(windowChanged)
             stopMotion()
             appContext.reactContext?.let { CallService.setListening(it, false); CallService.setCall(it, null) }
         }
@@ -208,7 +220,35 @@ class PanoViewModule : Module() {
     /** While [on], leaving the app keeps its picture in a small window over the other apps. */
     private fun smallWindow(on: Boolean) {
         floats = on
-        activity?.let { shown -> shown.runOnUiThread { runCatching { shown.setPictureInPictureParams(windowShape(on)) } } }
+        activity?.let { shown -> shown.runOnUiThread {
+            if (shown is ComponentActivity && watched?.get() !== shown) {
+                watched?.get()?.removeOnPictureInPictureModeChangedListener(windowChanged)
+                shown.addOnPictureInPictureModeChangedListener(windowChanged)
+                watched = WeakReference(shown)
+            }
+            runCatching { shown.setPictureInPictureParams(windowShape(on)) }
+        } }
+    }
+
+    private var watched: WeakReference<ComponentActivity>? = null
+    private val windowChanged = Consumer<PictureInPictureModeChangedInfo> { now ->
+        keepDrawing()
+        sendEvent("onSmallWindow", mapOf("on" to now.isInPictureInPictureMode))
+    }
+
+    /**
+     * In the small window Android counts the app as paused, and React Native then puts nothing new on
+     * the screen, though it can be seen. So its drawing is told to go on, for as long as the window is
+     * there. (Looked at a moment later: React Native hears of the pause at the same time as this does.)
+     */
+    private fun keepDrawing() {
+        Handler(Looper.getMainLooper()).post {
+            val shown = activity as? ComponentActivity ?: return@post
+            if (shown.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) return@post // (it draws by itself)
+            val react = appContext.reactContext as? ReactContext ?: return@post
+            val drawing = UIManagerHelper.getUIManager(react, UIManagerType.FABRIC) as? LifecycleEventListener ?: return@post
+            if (shown.isInPictureInPictureMode) drawing.onHostResume() else drawing.onHostPause()
+        }
     }
 
     private var listener: SensorEventListener? = null

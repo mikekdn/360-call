@@ -2,8 +2,8 @@
   "expo": {
     "name": "360 Call",
     "slug": "calling-360",
-    "version": "0.4.0",
-    "runtimeVersion": "1",
+    "version": "0.5.0",
+    "runtimeVersion": "2",
     "updates": {
       "url": "https://u.expo.dev/ea025110-94c0-4750-812a-0d040169d405",
       "requestHeaders": {
@@ -16,6 +16,11 @@
     "backgroundColor": "#10142B",
     "ios": {
       "supportsTablet": true,
+      "icon": {
+        "light": "./assets/icon.png",
+        "dark": "./assets/ios-icon-dark.png",
+        "tinted": "./assets/ios-icon-tinted.png"
+      },
       "bundleIdentifier": "app.x6call.trial",
       "infoPlist": {
         "UIBackgroundModes": [
@@ -31,8 +36,10 @@
     "android": {
       "package": "app.x6call.trial",
       "adaptiveIcon": {
-        "backgroundColor": "#76e0fa",
-        "foregroundImage": "./assets/android-icon-foreground.png"
+        "backgroundColor": "#4359FB",
+        "backgroundImage": "./assets/android-icon-background.png",
+        "foregroundImage": "./assets/android-icon-foreground.png",
+        "monochromeImage": "./assets/android-icon-monochrome.png"
       },
       "blockedPermissions": [
         "android.permission.SYSTEM_ALERT_WINDOW"
@@ -75,6 +82,7 @@
       [
         "expo-notifications",
         {
+          "icon": "./assets/notification-icon.png",
           "color": "#0A84FF"
         }
       ],
