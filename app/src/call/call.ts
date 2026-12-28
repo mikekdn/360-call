@@ -15,7 +15,7 @@ type Stream = InstanceType<typeof webrtc.MediaStream>;
 /** What the 360 view needs to find a track's picture on the phone's own side. */
 export type TrackRef = { link: number; id: string };
 
-export type Person = { place: number; name: string; stream: Stream; sound?: MediaStreamTrack; picture?: MediaStreamTrack; seen: boolean; quality: Quality };
+export type Person = { place: number; name: string; stream: Stream; sound?: MediaStreamTrack; picture?: MediaStreamTrack; seen: boolean; quality: Quality; /** The picture's width by its height, once known. */ shape: number | null };
 /** Which picture fills the screen: the 360 camera, a place, or this phone's own. */
 export type Big = 'around' | 'me' | number | null;
 
@@ -128,7 +128,7 @@ export class Call {
         arrived: ({ stream, sound, picture }) => {
           this.sounds.set(place, sound);
           this.hearAll();
-          const person: Person = { place, name: this.names[place] ?? '', stream, sound, picture, seen: !!picture && !picture.muted, quality: 'good' };
+          const person: Person = { place, name: this.names[place] ?? '', stream, sound, picture, seen: !!picture && !picture.muted, quality: 'good', shape: null };
           picture?.addEventListener('unmute', () => this.changePerson(place, { seen: true }));
           picture?.addEventListener('mute', () => this.changePerson(place, { seen: false }));
           this.set({ people: [...this.state.people.filter((one) => one.place !== place), person].sort((a, b) => a.place - b.place) });
@@ -381,6 +381,8 @@ export class Call {
         now.set(link, came);
         const last = before.get(link);
         if (last) { sound = add(sound, since(came.sound, last.sound)); picture = add(picture, since(came.picture, last.picture)); }
+        const { shape } = came;
+        if (shape && this.state.people.some((one) => one.place === place && one.shape !== shape)) this.changePerson(place, { shape });
         if (place < 1 || looks % 2) continue;
         const [all, was] = [add(came.sound, came.picture), judged.get(place)];
         judged.set(place, all);

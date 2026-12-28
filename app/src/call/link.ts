@@ -70,16 +70,16 @@ class Link {
     }
   }
 
-  /** What has arrived so far, and how loud the sound is now. Null once closed. */
-  async arrivals(): Promise<{ sound: Count; picture: Count; level: number } | null> {
+  /** What has arrived so far, how loud the sound is now, and the picture's width by its height. Null once closed. */
+  async arrivals(): Promise<{ sound: Count; picture: Count; level: number; shape: number | null } | null> {
     try {
       const all: Map<string, Record<string, any>> = await this.pc.getStats();
-      const now = { sound: none, picture: none, level: 0 };
+      const now = { sound: none, picture: none, level: 0, shape: null as number | null };
       all.forEach((one) => {
         if (one.type !== 'inbound-rtp') return;
         const isSound = (one.kind ?? one.mediaType) === 'audio';
         now[isSound ? 'sound' : 'picture'] = { lost: one.packetsLost ?? 0, got: one.packetsReceived ?? 0 };
-        if (isSound) now.level = one.audioLevel ?? 0;
+        if (isSound) now.level = one.audioLevel ?? 0; else if (one.frameWidth && one.frameHeight) now.shape = one.frameWidth / one.frameHeight;
       });
       return now;
     } catch { return null; }
